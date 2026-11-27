@@ -1,0 +1,33 @@
+name: rt-fde-shelf-inspect
+
+services:
+  shelf-inspect:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        INSTALL_EXTRAS: mqtt,crypto
+    image: rt-fde-shelf-inspect:${SHELF_IMAGE_TAG:-0.1.0}
+    network_mode: host
+    user: "${SHELF_UID:-10001}:${SHELF_GID:-10001}"
+    environment:
+      SHELF_API_TOKEN: ${SHELF_API_TOKEN:-}
+      SHELF_MQTT_USERNAME: ${SHELF_MQTT_USERNAME:-}
+      SHELF_MQTT_PASSWORD: ${SHELF_MQTT_PASSWORD:-}
+    volumes:
+      - ../config:/app/config:ro
+      - ../data:/app/data
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

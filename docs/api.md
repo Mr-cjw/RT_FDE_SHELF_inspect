@@ -1,0 +1,50 @@
+# HTTP API
+
+默认地址：`http://127.0.0.1:8080`
+
+## 鉴权
+
+非回环地址必须设置 `SHELF_API_TOKEN`，请求头：
+
+```http
+Authorization: Bearer <token>
+```
+
+`/healthz` 不需要鉴权，供容器健康检查使用。
+
+## GET /healthz
+
+返回进程和存储计数：
+
+```json
+{
+  "status": "ok",
+  "store": {
+    "path": "/app/data/shelf.sqlite3",
+    "incidents": 1,
+    "outbox_pending": 2,
+    "images": 0,
+    "schema_version": 1
+  }
+}
+```
+
+## GET /readyz
+
+需要鉴权。返回后端状态、最近帧心跳、配置哈希、模型版本和 outbox 数量。`ready=false` 时返回 503。
+
+## GET /api/v1/incidents?limit=50
+
+需要鉴权，返回最近的 incident 记录，`limit` 范围为 1–500。
+
+## GET /api/v1/summary
+
+需要鉴权，返回服务状态和存储健康摘要。
+
+## 当前未提供
+
+- 实时视频流；
+- 远程抓拍；
+- 告警确认/关闭写接口；
+- 配置热更新；
+- 设备注册和 OTA。

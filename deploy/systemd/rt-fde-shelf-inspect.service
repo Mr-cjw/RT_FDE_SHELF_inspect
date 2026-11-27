@@ -1,0 +1,16 @@
+[Unit]
+Description=RT FDE Shelf Inspection
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/RT_FDE_SHELF_inspect
+ExecStart=/usr/bin/docker compose --env-file .env -f docker/docker-compose.yml up -d
+ExecStop=/usr/bin/docker compose --env-file .env -f docker/docker-compose.yml down
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

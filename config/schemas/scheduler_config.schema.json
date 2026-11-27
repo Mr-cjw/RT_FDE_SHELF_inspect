@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "scheduler_config",
+  "type": "object",
+  "required": ["schema_version", "npu_load_threshold", "memory_threshold", "disk_threshold", "high_priority_queue_size", "low_priority_queue_size", "high_priority_tasks", "low_priority_tasks"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "npu_load_threshold": {"type": "number", "minimum": 0, "maximum": 1},
+    "memory_threshold": {"type": "number", "minimum": 0, "maximum": 1},
+    "disk_threshold": {"type": "number", "minimum": 0, "maximum": 1},
+    "high_priority_queue_size": {"type": "integer", "minimum": 1},
+    "low_priority_queue_size": {"type": "integer", "minimum": 1},
+    "high_priority_tasks": {"type": "array", "items": {"type": "string"}},
+    "low_priority_tasks": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

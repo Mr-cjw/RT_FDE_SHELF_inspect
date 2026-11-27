@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mqtt_config",
+  "type": "object",
+  "required": ["schema_version", "enabled", "host", "port", "client_id"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "enabled": {"type": "boolean"},
+    "host": {"type": "string"},
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "client_id": {"type": "string"},
+    "username": {"type": "string"},
+    "password": {"type": "string"},
+    "username_env": {"type": "string"},
+    "password_env": {"type": "string"},
+    "topic_prefix": {"type": "string"},
+    "qos": {"enum": [0, 1, 2]},
+    "publish_timeout_ms": {"type": "integer", "minimum": 1}
+  },
+  "additionalProperties": false
+}

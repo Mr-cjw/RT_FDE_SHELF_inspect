@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0",
+  "state_dir": "./data/ops",
+  "allowed_release_hosts": [],
+  "require_signed_release": true,
+  "healthcheck_timeout_ms": 120000
+}

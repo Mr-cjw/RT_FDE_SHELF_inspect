@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0",
+  "enabled": false,
+  "host": "127.0.0.1",
+  "port": 1883,
+  "client_id": "shelf-inspect-demo",
+  "username_env": "SHELF_MQTT_USERNAME",
+  "password_env": "SHELF_MQTT_PASSWORD",
+  "topic_prefix": "shelf/demo-store-001",
+  "qos": 1,
+  "publish_timeout_ms": 3000
+}

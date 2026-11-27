@@ -1,0 +1,7 @@
+{
+  "backend_type": "cann",
+  "model_path": "./weights/shelf.om",
+  "model_version": "cann-unverified",
+  "device_id": "0",
+  "options": {"adapter_module": ""}
+}

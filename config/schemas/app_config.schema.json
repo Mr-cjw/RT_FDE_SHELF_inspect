@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "app_config",
+  "type": "object",
+  "required": ["schema_version", "site_id", "data_dir", "api", "runtime"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "site_id": {"type": "string", "minLength": 1},
+    "data_dir": {"type": "string", "minLength": 1},
+    "api": {
+      "type": "object",
+      "required": ["host", "port", "token_env"],
+      "properties": {
+        "host": {"type": "string"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "token_env": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["heartbeat_timeout_ms", "outbox_interval_ms"],
+      "properties": {
+        "heartbeat_timeout_ms": {"type": "integer", "minimum": 1},
+        "outbox_interval_ms": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

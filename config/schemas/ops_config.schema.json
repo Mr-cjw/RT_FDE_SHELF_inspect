@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ops_config",
+  "type": "object",
+  "required": ["schema_version", "state_dir", "require_signed_release", "healthcheck_timeout_ms"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "state_dir": {"type": "string"},
+    "allowed_release_hosts": {"type": "array", "items": {"type": "string"}},
+    "require_signed_release": {"type": "boolean"},
+    "healthcheck_timeout_ms": {"type": "integer", "minimum": 1}
+  },
+  "additionalProperties": false
+}

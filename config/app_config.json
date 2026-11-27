@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "site_id": "demo-store-001",
+  "data_dir": "./data",
+  "api": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "token_env": "SHELF_API_TOKEN"
+  },
+  "runtime": {
+    "heartbeat_timeout_ms": 15000,
+    "outbox_interval_ms": 2000
+  }
+}

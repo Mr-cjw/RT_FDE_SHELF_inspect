@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "camera_config",
+  "type": "object",
+  "required": ["schema_version", "cameras"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "cameras": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "enabled", "source", "fps", "width", "height", "rois"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "name": {"type": "string"},
+          "enabled": {"type": "boolean"},
+          "source": {
+            "type": "object",
+            "required": ["type", "uri"],
+            "properties": {
+              "type": {"enum": ["mock", "rtsp", "usb"]},
+              "uri": {"type": "string"},
+              "reconnect_delay_ms": {"type": "integer", "minimum": 1}
+            },
+            "additionalProperties": false
+          },
+          "fps": {"type": "number", "exclusiveMinimum": 0},
+          "width": {"type": "integer", "minimum": 1},
+          "height": {"type": "integer", "minimum": 1},
+          "rois": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "polygon"],
+              "properties": {
+                "id": {"type": "string", "minLength": 1},
+                "name": {"type": "string"},
+                "polygon": {
+                  "type": "array",
+                  "minItems": 3,
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {"type": "number", "minimum": 0, "maximum": 1},
+                      {"type": "number", "minimum": 0, "maximum": 1}
+                    ],
+                    "items": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

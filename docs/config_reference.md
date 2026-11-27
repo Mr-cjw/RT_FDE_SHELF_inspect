@@ -1,0 +1,62 @@
+# 配置参考
+
+所有配置均为 JSON，启动时严格校验。密钥不要直接提交到仓库。
+
+## app_config.json
+
+| 字段 | 说明 |
+|---|---|
+| `site_id` | 门店/站点 ID，写入事件 |
+| `data_dir` | 数据目录，Docker 中挂载到 `/app/data` |
+| `api.host` | API 监听地址，默认仅回环 |
+| `api.port` | API 端口 |
+| `api.token_env` | Bearer token 的环境变量名 |
+| `runtime.heartbeat_timeout_ms` | 首帧/最近帧心跳超时 |
+| `runtime.outbox_interval_ms` | outbox 扫描周期 |
+
+## camera_config.json
+
+- `cameras[].source.type`: `mock`、`rtsp`、`usb`；
+- `cameras[].rois[].polygon`: 至少三个归一化 `[x,y]` 点；
+- ROI 按摄像头独立命名，`camera_id/roi_id` 是告警事件唯一键的一部分；
+- 当前 ROI 评估使用检测框中心点落入多边形的方式。
+
+## alarm_config.json
+
+| 字段 | 说明 |
+|---|---|
+| `confirm_ms` | 空位持续多久后告警 |
+| `recover_ms` | 恢复正常持续多久后关闭 incident |
+| `alarm_cooldown_ms` | 关闭后再次告警的最小间隔 |
+| `min_confidence` | 低于该值的观测视为 UNKNOWN |
+| `unknown_reset_ms` | 持续未知多久取消 SUSPECT |
+
+`overrides` 使用 `camera_id/roi_id` 作为 key，支持局部覆盖默认策略；覆盖项会自动继承未填写的默认字段。
+
+## backend_config.json
+
+- `backend_type`: `mock`、`onnx`、`rknn`、`cann`；
+- `class_names`: 当前约定包含 `product` 和 `empty_slot`；
+- `input`: 尺寸、layout、颜色顺序、归一化参数；
+- `postprocess`: 置信度、IoU、最大检测数；
+- `options`: 后端专有参数，例如 ONNX providers、RKNN core mask、CANN adapter module。
+
+## scheduler_config.json
+
+当前实现是准入控制，不是硬件抢占。高优先级检测调用始终可提交；低优先级任务在 NPU、内存、磁盘或队列阈值超限时被拒绝。
+
+`npu_util=null` 表示运行时没有可用的 NPU 负载探针。当前不伪造该指标，接入厂商 API 后才能做真实 NPU 阈值控制。
+
+## mqtt_config.json
+
+- 默认关闭；
+- `username_env`/`password_env` 从环境变量读取；
+- 事件先进入 SQLite outbox，连接成功后才标记已发送；
+- 当前实现尚未配置 TLS/mTLS，不能作为公网 MQTT 客户端直接部署。
+
+## ops_config.json
+
+- `state_dir`: 快照与发布状态目录；
+- `require_signed_release`: 默认开启；
+- `healthcheck_timeout_ms`: 发布健康检查超时；
+- `allowed_release_hosts`: 预留的发布来源白名单。

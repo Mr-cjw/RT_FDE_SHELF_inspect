@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "defaults": {
+    "confirm_ms": 3000,
+    "recover_ms": 3000,
+    "alarm_cooldown_ms": 60000,
+    "min_confidence": 0.35,
+    "unknown_reset_ms": 2000
+  },
+  "overrides": {
+    "cam-01/roi-a1": {
+      "confirm_ms": 4000
+    }
+  }
+}

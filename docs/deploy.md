@@ -1,0 +1,104 @@
+# 部署手册
+
+## 1. 适用范围
+
+当前仓库提供可运行的 Mock/ONNX 业务基线，以及 RKNN/CANN 的适配器边界。硬件后端只有在目标设备完成预检、模型转换和验收测试后，才能声明“支持”。
+
+## 2. 前置条件
+
+- Linux，推荐 Ubuntu 22.04/24.04；
+- Docker Engine + Docker Compose Plugin；
+- 至少 4 GiB 内存、8 GiB 可用磁盘；实际规格以模型和摄像头数量实测为准；
+- 摄像头通过 RTSP/USB 可达；
+- 设备时间已同步，否则事件时间戳和排查记录会失真。
+
+## 3. PC 验证
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e '.[dev]'
+./scripts/check.sh
+```
+
+启动 Mock 服务：
+
+```bash
+shelf-inspect serve
+curl http://127.0.0.1:8080/healthz
+```
+
+## 4. Docker 验证
+
+```bash
+cp .env.example .env
+# 修改 SHELF_API_TOKEN 和 MQTT 凭据
+sed -i "s/^SHELF_UID=.*/SHELF_UID=$(id -u)/" .env
+sed -i "s/^SHELF_GID=.*/SHELF_GID=$(id -g)/" .env
+mkdir -p data
+docker compose --env-file .env -f docker/docker-compose.yml up -d --build
+docker compose --env-file .env -f docker/docker-compose.yml ps
+set -a
+. ./.env
+set +a
+curl http://127.0.0.1:8080/readyz \
+  -H "Authorization: Bearer $SHELF_API_TOKEN"
+```
+
+当前 Compose 使用 host 网络和只读根文件系统。数据写入 `./data/`。
+
+## 5. 摄像头配置
+
+1. 在 `config/camera_config.json` 中设置 `source.type` 为 `rtsp` 或 `usb`；
+2. RTSP 密码建议使用环境变量占位符，不写入 Git；
+3. 在画面中按归一化坐标绘制 ROI 多边形；
+4. 执行 `shelf-inspect check`；
+5. 启动后用 `/readyz` 检查首帧心跳。
+
+```json
+{
+  "type": "rtsp",
+  "uri": "rtsp://user:${RTSP_PASSWORD}@192.168.1.20/stream1"
+}
+```
+
+## 6. 后端切换
+
+```bash
+# PC ONNX
+shelf-inspect check --profile onnx_pc --load-backend
+
+# RK3588
+shelf-inspect check --profile rk3588 --load-backend
+
+# 昇腾，需要集成商提供 adapter_module
+shelf-inspect check --profile ascend310b --load-backend
+```
+
+`backend_type` 只是选择适配器，不代表驱动、模型和镜像可以无感迁移。切换前必须核对：
+
+- CPU 架构；
+- Runtime/Toolkit 版本；
+- 模型格式；
+- 设备节点和容器挂载；
+- 预处理/后处理契约；
+- 目标硬件实测记录。
+
+## 7. 离线安装包
+
+`scripts/package_offline.sh` 生成包含镜像、配置、脚本和文档的发布包。发布与安装必须使用同一版本，并在 `SHA256SUMS` 校验通过后加载镜像。
+
+```bash
+./scripts/package_offline.sh 0.1.0
+./scripts/install_offline.sh dist/rt-fde-shelf-inspect-0.1.0-offline.tar.gz mock
+```
+
+脚本当前用于本地试点，尚未接管系统驱动安装和硬件厂商运行时部署。
+
+## 8. 启动后检查
+
+- `/healthz` 返回 200；
+- `/readyz` 中 `backend_ready=true` 且最近帧心跳未超时；
+- SQLite 文件位于 `data/shelf.sqlite3`；
+- MQTT 关闭时 outbox 会累积但不会丢事件；
+- 日志中的 `config_hash`、`model_version` 与发布记录一致。

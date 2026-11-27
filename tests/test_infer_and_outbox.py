@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from shelf_inspect.config import load_config_bundle
+from shelf_inspect.infer_backend.base import BackendUnavailable
+from shelf_inspect.infer_backend.factory import get_engine
+from shelf_inspect.models import AlarmEvent, AlarmEventType, Detection, Frame
+from shelf_inspect.mqtt_client.sender import OutboxWorker
+from shelf_inspect.storage.sqlite_store import SqliteStore
+
+
+def test_mock_backend_contract(config_dir: Path) -> None:
+    bundle = load_config_bundle(config_dir)
+    backend = get_engine(bundle.backend)
+    backend.load_model()
+    detections = backend.infer(
+        Frame(
+            camera_id="cam",
+            index=0,
+            timestamp_ms=0,
+            meta={"detections": [{"class_name": "product", "confidence": 0.8, "bbox": [0.1, 0.2, 0.3, 0.4]}]},
+        )
+    )
+    assert len(detections) == 1
+    assert isinstance(detections[0], Detection)
+    backend.release()
+
+
+def test_unknown_backend_is_rejected(config_dir: Path, monkeypatch) -> None:
+    bundle = load_config_bundle(config_dir)
+    object.__setattr__(bundle.backend, "backend_type", "not-real")
+    with pytest.raises(BackendUnavailable):
+        get_engine(bundle.backend)
+
+
+class FakeSender:
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.published: list[tuple[str, str]] = []
+
+    def publish(self, topic: str, payload: str) -> None:
+        if self.fail:
+            raise RuntimeError("offline")
+        self.published.append((topic, payload))
+
+
+def test_outbox_worker_only_marks_after_publish(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "shelf.sqlite3")
+    event = AlarmEvent(
+        event_id="e1",
+        event_type=AlarmEventType.OPENED,
+        incident_id="i1",
+        camera_id="cam",
+        roi_id="roi",
+        occurred_at_ms=1000,
+        state="alarm",
+        confidence=0.9,
+        model_version="m",
+        config_hash="c",
+    )
+    try:
+        store.record_event(event, "topic", "site")
+        worker = OutboxWorker(store, FakeSender())
+        assert worker.process_once(1000) == 1
+        assert store.pending_outbox(1000) == []
+    finally:
+        store.close()
+
+
+def test_outbox_worker_survives_offline_broker(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "shelf.sqlite3")
+    event = AlarmEvent(
+        event_id="e2",
+        event_type=AlarmEventType.OPENED,
+        incident_id="i2",
+        camera_id="cam",
+        roi_id="roi",
+        occurred_at_ms=1000,
+        state="alarm",
+        confidence=0.9,
+        model_version="m",
+        config_hash="c",
+    )
+    try:
+        store.record_event(event, "topic", "site")
+        worker = OutboxWorker(store, FakeSender(fail=True))
+        assert worker.process_once(1000) == 0
+        assert store.pending_outbox(1000) == []
+        assert len(store.pending_outbox(3000)) == 1
+    finally:
+        store.close()

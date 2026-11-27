@@ -1,0 +1,57 @@
+# 升级与回滚
+
+## 当前已实现
+
+- 发布清单 `manifest.json` 的 SHA256 文件校验；
+- 可选的 Ed25519 签名校验；
+- 禁止 `..` 和绝对路径逃逸；
+- 发布目录快照；
+- `current` 符号链接的原子切换；
+- 健康检查失败时恢复上一版本。
+
+代码入口：
+
+```python
+from shelf_inspect.ops_agent import ReleaseManager, verify_manifest
+```
+
+## 发布包建议格式
+
+```text
+release/
+  manifest.json
+  config/
+  weights/
+  src/
+```
+
+`manifest.json` 示例：
+
+```json
+{
+  "version": "0.2.0",
+  "files": {
+    "config/backend_config.json": "<sha256>",
+    "weights/shelf.onnx": "<sha256>"
+  },
+  "signature": "<base64-ed25519-signature>"
+}
+```
+
+签名内容为去掉 `signature` 后的规范化 JSON；公钥必须通过可信渠道预置，不能和发布包一起下发。
+
+## 尚未实现
+
+- 中心 OTA 控制面、设备注册、灰度和版本下发；
+- 数据库 schema 的自动迁移/回滚；
+- 断点续传和增量差分；
+- 发布失败时自动回滚应用、模型、配置和数据库的组合事务；
+- 远程一键回滚。
+
+因此 README 不把“自动 OTA”标为已实现。现场升级前必须：
+
+1. 用 `scripts/backup.sh` 做快照；
+2. 在目标硬件做新版本 smoke test；
+3. 记录旧版本镜像、模型和配置；
+4. 确认 SQLite 迁移兼容性；
+5. 验证失败后的手工回滚路径。

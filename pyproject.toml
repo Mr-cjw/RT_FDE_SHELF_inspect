@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rt-fde-shelf-inspect"
+version = "0.1.0"
+description = "Edge retail shelf inspection FDE toolkit with a vendor-neutral inference boundary."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Mr-cjw" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "cryptography>=42", "jsonschema>=4"]
+mqtt = ["paho-mqtt>=2.1"]
+onnx = ["numpy>=1.26", "opencv-python-headless>=4.9", "onnxruntime>=1.18"]
+crypto = ["cryptography>=42"]
+
+[project.scripts]
+shelf-inspect = "shelf_inspect.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
