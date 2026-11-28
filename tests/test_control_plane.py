@@ -219,6 +219,9 @@ def test_control_plane_dashboard_and_roles(tmp_path: Path) -> None:
         with urllib.request.urlopen(f"{base}/", timeout=3) as response:
             html = response.read().decode("utf-8")
         assert "Shelf Control Plane" in html
+        assert "注册设备" in html
+        assert "提交 Release" in html
+        assert "创建 Rollout" in html
 
         status, devices = _request(
             "GET",
@@ -721,3 +724,34 @@ def test_login_rate_limit_and_session_expiry(tmp_path: Path) -> None:
     finally:
         server.stop()
         store.close()
+
+
+def test_user_cli_add_and_disable(tmp_path: Path, monkeypatch) -> None:
+    from shelf_inspect.control_plane.cli import main as control_main
+
+    db = tmp_path / "control.sqlite3"
+    monkeypatch.setenv("SHELF_USER_PASSWORD", "local-password-long")
+    assert control_main(
+        [
+            "user",
+            "add",
+            "--db",
+            str(db),
+            "--username",
+            "cli-user",
+            "--role",
+            "operator",
+            "--group",
+            "platform",
+        ]
+    ) == 0
+    store = ControlPlaneStore(db)
+    try:
+        user = store.get_user("cli-user")
+        assert user["role"] == "operator"
+        assert user["group"] == "platform"
+    finally:
+        store.close()
+    assert control_main(
+        ["user", "disable", "--db", str(db), "--username", "cli-user"]
+    ) == 0

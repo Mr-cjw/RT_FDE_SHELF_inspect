@@ -10,16 +10,21 @@
     header { padding: 24px 30px 16px; border-bottom: 1px solid #23324a; }
     h1 { margin: 0 0 6px; font-size: 24px; }
     .muted { color: #8fa2be; font-size: 13px; }
-    main { padding: 22px 30px 40px; max-width: 1500px; margin: auto; }
+    main { padding: 22px 30px 40px; max-width: 1600px; margin: auto; }
     .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
-    input { background: #121b29; color: #e8eef8; border: 1px solid #33445f; border-radius: 8px; padding: 9px 12px; min-width: 280px; }
+    input, select, textarea { background: #121b29; color: #e8eef8; border: 1px solid #33445f; border-radius: 8px; padding: 9px 12px; }
+    input { min-width: 180px; }
+    .token { min-width: 280px; }
+    textarea { width: 100%; min-height: 120px; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; }
     button { border: 0; border-radius: 8px; padding: 9px 14px; background: #3b82f6; color: #fff; cursor: pointer; }
     button.secondary { background: #25334d; }
+    button.danger { background: #8b2f3b; }
+    button.small { padding: 5px 8px; font-size: 12px; margin: 2px 3px 2px 0; }
     .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
     .card { background: #111a28; border: 1px solid #25344d; border-radius: 12px; padding: 16px; }
     .metric { font-size: 28px; font-weight: 700; }
     table { width: 100%; border-collapse: collapse; margin-top: 14px; background: #111a28; border-radius: 12px; overflow: hidden; font-size: 13px; }
-    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #22314a; vertical-align: top; }
+    th, td { text-align: left; padding: 9px 11px; border-bottom: 1px solid #22314a; vertical-align: top; }
     th { color: #8fa2be; }
     .ok { color: #7ff0b0; }
     .bad { color: #ff9f9f; }
@@ -27,24 +32,31 @@
     #status { padding: 5px 9px; border-radius: 999px; background: #2f2b20; color: #ffd67c; font-size: 12px; }
     #status.ok { background: #153827; color: #7ff0b0; }
     h2 { margin: 26px 0 6px; font-size: 16px; }
-    @media (max-width: 720px) { header, main { padding-left: 14px; padding-right: 14px; } }
+    .operations { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; margin-top: 22px; }
+    .form-row { display: grid; grid-template-columns: 130px 1fr; gap: 8px; align-items: center; margin-bottom: 9px; }
+    .form-row label { color: #8fa2be; font-size: 13px; }
+    .form-row input, .form-row select { width: 100%; box-sizing: border-box; }
+    .form-actions { margin-top: 10px; }
+    #actionOutput { margin-top: 14px; background: #111a28; border: 1px solid #25344d; border-radius: 10px; padding: 12px; min-height: 34px; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
+    @media (max-width: 720px) { header, main { padding-left: 14px; padding-right: 14px; } .form-row { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
 <header>
   <h1>Shelf Control Plane</h1>
-  <div class="muted">设备、签名版本、灰度和审计只读视图</div>
+  <div class="muted">设备、签名版本、灰度、审批和审计管理</div>
 </header>
 <main>
   <div class="bar">
-    <input id="token" type="password" placeholder="Admin / Operator / Viewer token">
-    <input id="username" type="text" placeholder="用户名（本地账号）">
-    <input id="password" type="password" placeholder="密码（本地账号）">
+    <input id="token" class="token" type="password" placeholder="Admin / Operator / Viewer token">
+    <input id="username" type="text" placeholder="用户名">
+    <input id="password" type="password" placeholder="密码">
     <button id="login">登录</button>
-    <button id="save">保存 token</button>
-    <button id="refresh" class="secondary">立即刷新</button>
+    <button id="save" class="secondary">保存 token</button>
+    <button id="refresh" class="secondary">刷新</button>
     <button id="logout" class="secondary">退出</button>
     <span id="status">loading</span>
+    <span id="identity" class="muted"></span>
     <span id="updated" class="muted"></span>
   </div>
   <div id="error" class="error"></div>
@@ -55,10 +67,45 @@
     <div class="card"><div class="muted">Audit entries</div><div id="auditCount" class="metric">-</div></div>
   </div>
 
+  <div id="operations" class="operations" style="display:none">
+    <section class="card">
+      <h2 style="margin-top:0">注册设备</h2>
+      <form id="deviceForm">
+        <div class="form-row"><label>Device ID</label><input id="deviceId" required></div>
+        <div class="form-row"><label>Site ID</label><input id="siteId" required></div>
+        <div class="form-row"><label>Name</label><input id="deviceName"></div>
+        <div class="form-row"><label>Ring</label><input id="deviceRing" value="pilot" required></div>
+        <div class="form-actions"><button type="submit">注册并生成 token</button></div>
+      </form>
+    </section>
+
+    <section class="card" id="releaseCard">
+      <h2 style="margin-top:0">提交 Release</h2>
+      <form id="releaseForm">
+        <div class="form-row"><label>Version</label><input id="releaseVersion" required></div>
+        <div class="form-row"><label>Download URL</label><input id="releaseUrl" required></div>
+        <div class="form-row"><label>Required approvals</label><input id="requiredApprovals" type="number" min="1" max="10" value="1"></div>
+        <div class="form-row"><label>Manifest JSON</label><textarea id="releaseManifest" required>{}</textarea></div>
+        <div class="form-actions"><button type="submit">提交/发布</button></div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2 style="margin-top:0">创建 Rollout</h2>
+      <form id="rolloutForm">
+        <div class="form-row"><label>Release</label><select id="rolloutRelease"></select></div>
+        <div class="form-row"><label>Rings</label><input id="rolloutRings" value="pilot" required></div>
+        <div class="form-row"><label>Percentage</label><input id="rolloutPercentage" type="number" min="0" max="100" value="100"></div>
+        <div class="form-actions"><button type="submit">创建灰度</button></div>
+      </form>
+    </section>
+  </div>
+  <div id="actionOutput"></div>
+
   <h2>Devices</h2>
-  <table><thead><tr><th>ID</th><th>Site</th><th>Ring</th><th>State</th><th>Version</th><th>Last seen</th></tr></thead><tbody id="devices"></tbody></table>
+  <table><thead><tr><th>ID</th><th>Site</th><th>Ring</th><th>State</th><th>Version</th><th>Last seen</th><th>Actions</th></tr></thead><tbody id="devices"></tbody></table>
   <h2>Releases</h2>
-  <table><thead><tr><th>Version</th><th>State</th><th>Signature</th><th>Download URL</th><th>Submitted</th><th>Approved</th></tr></thead><tbody id="releases"></tbody></table>
+  <table><thead><tr><th>Version</th><th>State</th><th>Signature</th><th>URL</th><th>Submitted</th><th>Approvals</th><th>Actions</th></tr></thead><tbody id="releases"></tbody></table>
   <h2>Rollouts</h2>
   <table><thead><tr><th>Release</th><th>Rings</th><th>Percentage</th><th>State</th><th>Created</th></tr></thead><tbody id="rollouts"></tbody></table>
   <h2>Audit</h2>
@@ -66,13 +113,163 @@
 </main>
 <script>
 const tokenInput = document.getElementById('token');
-const statusEl = document.getElementById('status');
-const errorEl = document.getElementById('error');
-const updatedEl = document.getElementById('updated');
 const usernameInput = document.getElementById('username');
 const passwordInput = document.getElementById('password');
+const statusEl = document.getElementById('status');
+const identityEl = document.getElementById('identity');
+const errorEl = document.getElementById('error');
+const updatedEl = document.getElementById('updated');
+const outputEl = document.getElementById('actionOutput');
 let timer = null;
+let identity = null;
 tokenInput.value = sessionStorage.getItem('shelf_control_token') || '';
+
+function authHeaders() {
+  return tokenInput.value ? {Authorization: 'Bearer ' + tokenInput.value} : {};
+}
+function headers() {
+  return {...authHeaders(), 'Content-Type': 'application/json'};
+}
+function time(value) {
+  return value ? new Date(value).toLocaleString() : '-';
+}
+function cell(text, className='') {
+  const td = document.createElement('td');
+  td.textContent = text ?? '-';
+  td.className = className;
+  return td;
+}
+function actionButton(label, handler, className='small') {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.className = className;
+  button.onclick = handler;
+  return button;
+}
+function output(value) {
+  outputEl.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+}
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: headers(),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store'
+  });
+  if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}`);
+  return response.json();
+}
+async function get(path) {
+  const response = await fetch(path, {headers: authHeaders(), cache: 'no-store'});
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+  return response.json();
+}
+function fillTable(id, items, renderRow, emptyText, colspan=8) {
+  const body = document.getElementById(id);
+  body.innerHTML = '';
+  if (!items.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = colspan;
+    td.className = 'muted';
+    td.textContent = emptyText;
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  items.forEach(item => body.appendChild(renderRow(item)));
+}
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    identity = await get('/api/v1/auth/me');
+    identity = identity.identity;
+    const [devices, releases, rollouts, audit] = await Promise.all([
+      get('/api/v1/admin/devices'),
+      get('/api/v1/admin/releases'),
+      get('/api/v1/admin/rollouts'),
+      get('/api/v1/admin/audit?limit=100')
+    ]);
+    errorEl.textContent = '';
+    statusEl.textContent = 'authorized';
+    statusEl.className = 'status ok';
+    identityEl.textContent = `${identity.role}:${identity.actor_id}${identity.group ? ' @' + identity.group : ''}`;
+    document.getElementById('operations').style.display = ['admin', 'operator'].includes(identity.role) ? 'grid' : 'none';
+    document.getElementById('releaseCard').style.display = identity.role === 'admin' ? 'block' : 'none';
+    const approved = releases.items.filter(item => item.state === 'approved');
+    const select = document.getElementById('rolloutRelease');
+    select.innerHTML = '';
+    approved.forEach(item => {
+      const option = document.createElement('option');
+      option.value = item.version;
+      option.textContent = item.version;
+      select.appendChild(option);
+    });
+    document.getElementById('deviceCount').textContent = devices.items.length;
+    document.getElementById('releaseCount').textContent = releases.items.length;
+    document.getElementById('rolloutCount').textContent = rollouts.items.filter(item => item.state === 'active').length;
+    document.getElementById('auditCount').textContent = audit.items.length;
+    fillTable('devices', devices.items, item => {
+      const tr = document.createElement('tr');
+      tr.append(cell(item.device_id), cell(item.site_id), cell(item.ring), cell(item.state, item.state === 'active' ? 'ok' : 'bad'), cell(item.current_version), cell(time(item.last_seen_at_ms)));
+      const actions = document.createElement('td');
+      if (['admin', 'operator'].includes(identity.role) && item.state === 'active') {
+        actions.appendChild(actionButton('撤销', async () => {
+          if (!confirm(`撤销设备 ${item.device_id}？`)) return;
+          try { output(await api('POST', `/api/v1/admin/devices/${encodeURIComponent(item.device_id)}/revoke`, {})); await refresh(); }
+          catch (e) { errorEl.textContent = String(e.message || e); }
+        }, 'danger small'));
+      }
+      tr.appendChild(actions);
+      return tr;
+    }, '暂无设备', 7);
+    fillTable('releases', releases.items, item => {
+      const tr = document.createElement('tr');
+      const releaseState = (item.state === 'pending_approval' ? `pending ${(item.approvals || []).length}/${item.required_approvals}` : item.state) + (item.approval_group ? ` @${item.approval_group}` : '');
+      tr.append(cell(item.version), cell(releaseState, item.state === 'approved' ? 'ok' : item.state === 'rejected' ? 'bad' : ''), cell(item.signature_verified ? 'verified' : 'unsigned', item.signature_verified ? 'ok' : 'bad'), cell(item.download_url), cell(time(item.published_at_ms)), cell(`${(item.approvals || []).map(a => a.approver_id).join(', ') || '-'}`));
+      const actions = document.createElement('td');
+      if (identity.role === 'admin' && item.state === 'pending_approval' && !item.approval_expired) {
+        actions.appendChild(actionButton('批准', async () => {
+          const note = prompt('审批备注', '') || '';
+          try { output(await api('POST', `/api/v1/admin/releases/${encodeURIComponent(item.version)}/approve`, {note})); await refresh(); }
+          catch (e) { errorEl.textContent = String(e.message || e); }
+        }));
+        actions.appendChild(actionButton('拒绝', async () => {
+          const note = prompt('拒绝原因', '') || '';
+          try { output(await api('POST', `/api/v1/admin/releases/${encodeURIComponent(item.version)}/reject`, {note})); await refresh(); }
+          catch (e) { errorEl.textContent = String(e.message || e); }
+        }, 'danger small'));
+      }
+      if (item.state === 'pending_approval' && (identity.role === 'admin' || item.submitted_by === identity.actor_id)) {
+        actions.appendChild(actionButton('撤回', async () => {
+          try { output(await api('POST', `/api/v1/admin/releases/${encodeURIComponent(item.version)}/withdraw`, {})); await refresh(); }
+          catch (e) { errorEl.textContent = String(e.message || e); }
+        }, 'secondary small'));
+      }
+      tr.appendChild(actions);
+      return tr;
+    }, '暂无版本', 7);
+    fillTable('rollouts', rollouts.items, item => {
+      const tr = document.createElement('tr');
+      tr.append(cell(item.release_version), cell((item.rings || []).join(', ')), cell(item.percentage + '%'), cell(item.state), cell(time(item.created_at_ms)));
+      return tr;
+    }, '暂无灰度', 5);
+    fillTable('audit', audit.items, item => {
+      const tr = document.createElement('tr');
+      tr.append(cell(time(item.occurred_at_ms)), cell(`${item.actor_type}:${item.actor_id}`), cell(item.action), cell(`${item.object_type}:${item.object_id}`), cell(item.remote_addr));
+      return tr;
+    }, '暂无审计记录', 5);
+    updatedEl.textContent = 'updated ' + new Date().toLocaleTimeString();
+  } catch (error) {
+    statusEl.textContent = 'unauthorized/error';
+    statusEl.className = 'status';
+    errorEl.textContent = String(error.message || error);
+    identityEl.textContent = '';
+    document.getElementById('operations').style.display = 'none';
+  } finally {
+    timer = setTimeout(refresh, 10000);
+  }
+}
 document.getElementById('save').onclick = () => {
   sessionStorage.setItem('shelf_control_token', tokenInput.value);
   refresh();
@@ -91,18 +288,12 @@ document.getElementById('login').onclick = async () => {
     sessionStorage.setItem('shelf_control_token', payload.session_token);
     passwordInput.value = '';
     await refresh();
-  } catch (error) {
-    errorEl.textContent = String(error.message || error);
-  }
+  } catch (error) { errorEl.textContent = String(error.message || error); }
 };
 document.getElementById('logout').onclick = async () => {
   try {
     if (tokenInput.value) {
-      await fetch('/api/v1/auth/logout', {
-        method: 'POST',
-        headers: {Authorization: 'Bearer ' + tokenInput.value, 'Content-Type': 'application/json'},
-        body: '{}'
-      });
+      await fetch('/api/v1/auth/logout', {method: 'POST', headers: {...authHeaders(), 'Content-Type': 'application/json'}, body: '{}'});
     }
   } finally {
     tokenInput.value = '';
@@ -110,84 +301,45 @@ document.getElementById('logout').onclick = async () => {
     refresh();
   }
 };
-function headers() {
-  return tokenInput.value ? {Authorization: 'Bearer ' + tokenInput.value} : {};
-}
-function time(value) {
-  return value ? new Date(value).toLocaleString() : '-';
-}
-function cell(text, className='') {
-  const td = document.createElement('td');
-  td.textContent = text ?? '-';
-  td.className = className;
-  return td;
-}
-async function get(path) {
-  const response = await fetch(path, {headers: headers(), cache: 'no-store'});
-  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
-  return response.json();
-}
-function fillTable(id, items, renderRow, emptyText) {
-  const body = document.getElementById(id);
-  body.innerHTML = '';
-  if (!items.length) {
-    const tr = document.createElement('tr');
-    const td = document.createElement('td');
-    td.colSpan = 8;
-    td.className = 'muted';
-    td.textContent = emptyText;
-    tr.appendChild(td);
-    body.appendChild(tr);
-    return;
-  }
-  items.forEach(item => body.appendChild(renderRow(item)));
-}
-async function refresh() {
-  clearTimeout(timer);
+document.getElementById('deviceForm').onsubmit = async (event) => {
+  event.preventDefault();
   try {
-    const [devices, releases, rollouts, audit] = await Promise.all([
-      get('/api/v1/admin/devices'),
-      get('/api/v1/admin/releases'),
-      get('/api/v1/admin/rollouts'),
-      get('/api/v1/admin/audit?limit=100')
-    ]);
-    errorEl.textContent = '';
-    statusEl.textContent = 'authorized';
-    statusEl.className = 'status ok';
-    document.getElementById('deviceCount').textContent = devices.items.length;
-    document.getElementById('releaseCount').textContent = releases.items.length;
-    document.getElementById('rolloutCount').textContent = rollouts.items.filter(item => item.state === 'active').length;
-    document.getElementById('auditCount').textContent = audit.items.length;
-    fillTable('devices', devices.items, item => {
-      const tr = document.createElement('tr');
-      tr.append(cell(item.device_id), cell(item.site_id), cell(item.ring), cell(item.state, item.state === 'active' ? 'ok' : 'bad'), cell(item.current_version), cell(time(item.last_seen_at_ms)));
-      return tr;
-    }, '暂无设备');
-    fillTable('releases', releases.items, item => {
-      const tr = document.createElement('tr');
-      const releaseState = (item.state === 'pending_approval' ? `pending ${(item.approvals || []).length}/${item.required_approvals}` : item.state) + (item.approval_group ? ` @${item.approval_group}` : '');
-      tr.append(cell(item.version), cell(releaseState, item.state === 'approved' ? 'ok' : item.state === 'rejected' ? 'bad' : ''), cell(item.signature_verified ? 'verified' : 'unsigned', item.signature_verified ? 'ok' : 'bad'), cell(item.download_url), cell(time(item.published_at_ms)), cell(item.approved_by || '-'));
-      return tr;
-    }, '暂无版本');
-    fillTable('rollouts', rollouts.items, item => {
-      const tr = document.createElement('tr');
-      tr.append(cell(item.release_version), cell((item.rings || []).join(', ')), cell(item.percentage + '%'), cell(item.state), cell(time(item.created_at_ms)));
-      return tr;
-    }, '暂无灰度');
-    fillTable('audit', audit.items, item => {
-      const tr = document.createElement('tr');
-      tr.append(cell(time(item.occurred_at_ms)), cell(`${item.actor_type}:${item.actor_id}`), cell(item.action), cell(`${item.object_type}:${item.object_id}`), cell(item.remote_addr));
-      return tr;
-    }, '暂无审计记录');
-    updatedEl.textContent = 'updated ' + new Date().toLocaleTimeString();
-  } catch (error) {
-    statusEl.textContent = 'unauthorized/error';
-    statusEl.className = 'status';
-    errorEl.textContent = String(error.message || error);
-  } finally {
-    timer = setTimeout(refresh, 10000);
-  }
-}
+    const result = await api('POST', '/api/v1/admin/devices', {
+      device_id: document.getElementById('deviceId').value,
+      site_id: document.getElementById('siteId').value,
+      name: document.getElementById('deviceName').value || document.getElementById('deviceId').value,
+      ring: document.getElementById('deviceRing').value
+    });
+    output(`设备注册成功。token 只显示一次，请立即保存：\n${result.device_token}`);
+    await refresh();
+  } catch (e) { errorEl.textContent = String(e.message || e); }
+};
+document.getElementById('releaseForm').onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    const manifest = JSON.parse(document.getElementById('releaseManifest').value);
+    const result = await api('POST', '/api/v1/admin/releases', {
+      version: document.getElementById('releaseVersion').value,
+      download_url: document.getElementById('releaseUrl').value,
+      required_approvals: Number(document.getElementById('requiredApprovals').value || 1),
+      manifest
+    });
+    output(result);
+    await refresh();
+  } catch (e) { errorEl.textContent = String(e.message || e); }
+};
+document.getElementById('rolloutForm').onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    const result = await api('POST', '/api/v1/admin/rollouts', {
+      release_version: document.getElementById('rolloutRelease').value,
+      rings: document.getElementById('rolloutRings').value.split(',').map(v => v.trim()).filter(Boolean),
+      percentage: Number(document.getElementById('rolloutPercentage').value)
+    });
+    output(result);
+    await refresh();
+  } catch (e) { errorEl.textContent = String(e.message || e); }
+};
 refresh();
 </script>
 </body>

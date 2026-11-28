@@ -235,7 +235,7 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前自动化测试共 86 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
+当前自动化测试共 87 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
 
 - 配置解析、profile 合并和 JSON Schema；
 - 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；

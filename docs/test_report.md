@@ -5,9 +5,9 @@
 
 ## 2026-11-28 Sprint 5 控制面与设备更新执行记录
 
-- 测试收集：`86 tests`
-- 全部测试覆盖通过：85 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`84 passed, 2 skipped`
+- 测试收集：`87 tests`
+- 全部测试覆盖通过：86 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`85 passed, 2 skipped`
 - 控制面：
   - 管理端只读看板
   - admin/operator/viewer 三角色 token
@@ -20,6 +20,8 @@
   - 控制面 schema v2 → v6 增量迁移，旧 release 自动视为 approved
   - 本地用户密码使用 PBKDF2 哈希，会话 token 哈希存储
   - 登录、会话访问、退出、过期和登录限速
+  - 本地用户 CLI 创建/禁用
+  - 看板设备注册、release 提交、审批/拒绝、撤回和 rollout 表单
   - 管理端注册设备并发放一次性 device token
   - token 哈希落库，不保存明文
   - 重复注册轮换 token，旧 token 立即失效
