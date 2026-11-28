@@ -1,0 +1,12 @@
+{
+  "model_version": "shelf-yolov8n-2026.11.28",
+  "format": "onnx",
+  "class_names": ["product", "empty_slot"],
+  "input_shape": [1, 3, 640, 640],
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "license": "to-be-reviewed",
+  "quantization": "fp32",
+  "training_dataset": "replace-with-dataset-id",
+  "calibration_dataset": "",
+  "notes": "Copy to shelf-model.json and replace the SHA256 before enabling strict_manifest."
+}

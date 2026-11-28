@@ -2,27 +2,91 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "app_config",
   "type": "object",
-  "required": ["schema_version", "site_id", "data_dir", "api", "runtime"],
+  "required": [
+    "schema_version",
+    "site_id",
+    "data_dir",
+    "api",
+    "runtime",
+    "screenshot"
+  ],
   "properties": {
-    "schema_version": {"const": "1.0"},
-    "site_id": {"type": "string", "minLength": 1},
-    "data_dir": {"type": "string", "minLength": 1},
+    "schema_version": {
+      "const": "1.0"
+    },
+    "site_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "data_dir": {
+      "type": "string",
+      "minLength": 1
+    },
     "api": {
       "type": "object",
-      "required": ["host", "port", "token_env"],
+      "required": [
+        "host",
+        "port",
+        "token_env"
+      ],
       "properties": {
-        "host": {"type": "string"},
-        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
-        "token_env": {"type": "string"}
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "token_env": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     },
     "runtime": {
       "type": "object",
-      "required": ["heartbeat_timeout_ms", "outbox_interval_ms"],
+      "required": [
+        "heartbeat_timeout_ms",
+        "outbox_interval_ms"
+      ],
       "properties": {
-        "heartbeat_timeout_ms": {"type": "integer", "minimum": 1},
-        "outbox_interval_ms": {"type": "integer", "minimum": 1}
+        "heartbeat_timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "outbox_interval_ms": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "screenshot": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "jpeg_quality",
+        "max_age_ms",
+        "max_bytes"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "jpeg_quality": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "max_age_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
       },
       "additionalProperties": false
     }

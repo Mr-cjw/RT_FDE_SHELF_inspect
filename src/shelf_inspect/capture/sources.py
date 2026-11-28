@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import time
-from typing import Protocol
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from shelf_inspect.config import CameraConfig
 from shelf_inspect.models import Detection, Frame
@@ -13,6 +14,8 @@ class CameraSource(Protocol):
     def read(self) -> Frame | None: ...
 
     def close(self) -> None: ...
+
+    def health(self) -> dict[str, Any]: ...
 
 
 class MockCameraSource:
@@ -65,6 +68,15 @@ class MockCameraSource:
         self.index += 1
         return frame
 
+    def health(self) -> dict[str, Any]:
+        return {
+            "connected": True,
+            "source_type": "mock",
+            "frames": self.index,
+            "reconnects": 0,
+            "last_error": None,
+        }
+
     def close(self) -> None:
         return None
 
@@ -88,6 +100,7 @@ class OpenCvCameraSource:
             source = camera.source.uri
         self.capture = cv2.VideoCapture(source)
         if not self.capture.isOpened():
+            self.capture.release()
             raise RuntimeError(f"cannot open camera {camera.id}: {camera.source.uri}")
         self.index = 0
 
@@ -104,11 +117,120 @@ class OpenCvCameraSource:
         self.index += 1
         return frame
 
+    def health(self) -> dict[str, Any]:
+        return {
+            "connected": bool(self.capture.isOpened()),
+            "source_type": self.camera.source.type,
+            "frames": self.index,
+            "reconnects": 0,
+            "last_error": None,
+        }
+
     def close(self) -> None:
         self.capture.release()
+
+
+RawSourceFactory = Callable[[CameraConfig], CameraSource]
+
+
+class ReconnectingCameraSource:
+    """Retry RTSP/USB sources without blocking the inspection loop."""
+
+    def __init__(
+        self,
+        camera: CameraConfig,
+        factory: RawSourceFactory | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        wall_clock_ms: Callable[[], int] = lambda: int(time.time() * 1000),
+    ) -> None:
+        self.camera = camera
+        self.camera_id = camera.id
+        self.factory = factory or _create_raw_source
+        self.monotonic = monotonic
+        self.wall_clock_ms = wall_clock_ms
+        self.source: CameraSource | None = None
+        self.last_error: str | None = None
+        self.next_attempt_at = 0.0
+        self.consecutive_failures = 0
+        self.reconnects = 0
+        self.frames = 0
+        self.last_frame_at_ms: int | None = None
+
+    def _mark_disconnected(self, error: str) -> None:
+        self.last_error = error
+        self.consecutive_failures += 1
+        delay_s = max(self.camera.source.reconnect_delay_ms, 100) / 1000
+        self.next_attempt_at = self.monotonic() + delay_s
+        self.reconnects += 1
+        if self.source is not None:
+            try:
+                self.source.close()
+            finally:
+                self.source = None
+
+    def _ensure_source(self) -> bool:
+        if self.source is not None:
+            return True
+        now = self.monotonic()
+        if now < self.next_attempt_at:
+            return False
+        try:
+            self.source = self.factory(self.camera)
+        except Exception as exc:
+            self._mark_disconnected(str(exc))
+            return False
+        self.last_error = None
+        self.consecutive_failures = 0
+        return True
+
+    def read(self) -> Frame | None:
+        if not self._ensure_source():
+            return None
+        assert self.source is not None
+        try:
+            frame = self.source.read()
+        except Exception as exc:
+            self._mark_disconnected(str(exc))
+            return None
+        if frame is None:
+            self._mark_disconnected("camera returned no frame")
+            return None
+        self.frames += 1
+        self.last_frame_at_ms = self.wall_clock_ms()
+        self.last_error = None
+        self.consecutive_failures = 0
+        return frame
+
+    def health(self) -> dict[str, Any]:
+        connected = self.source is not None
+        return {
+            "connected": connected,
+            "source_type": self.camera.source.type,
+            "frames": self.frames,
+            "reconnects": self.reconnects,
+            "consecutive_failures": self.consecutive_failures,
+            "last_error": self.last_error,
+            "last_frame_at_ms": self.last_frame_at_ms,
+            "next_attempt_in_ms": (
+                max(0, int((self.next_attempt_at - self.monotonic()) * 1000))
+                if not connected
+                else 0
+            ),
+        }
+
+    def close(self) -> None:
+        if self.source is not None:
+            self.source.close()
+            self.source = None
+
+
+def _create_raw_source(camera: CameraConfig) -> CameraSource:
+    if camera.source.type == "mock":
+        return MockCameraSource(camera)
+    return OpenCvCameraSource(camera)
 
 
 def create_source(camera: CameraConfig) -> CameraSource:
     if camera.source.type == "mock":
         return MockCameraSource(camera)
-    return OpenCvCameraSource(camera)
+    return ReconnectingCameraSource(camera, factory=_create_raw_source)

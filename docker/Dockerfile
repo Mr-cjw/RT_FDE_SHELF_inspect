@@ -1,9 +1,11 @@
 FROM python:3.12-slim-bookworm
 
-ARG INSTALL_EXTRAS=mqtt,crypto
+ARG INSTALL_EXTRAS=onnx,mqtt,crypto
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    HOME=/tmp \
+    XDG_CACHE_HOME=/tmp
 
 WORKDIR /app
 

@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from shelf_inspect.models import AlarmEvent, AlarmEventType
+from shelf_inspect.models import AlarmEvent, AlarmEventType, ImageAsset
 
 SCHEMA_VERSION = 1
 
@@ -99,7 +99,13 @@ class SqliteStore:
                     f"database schema {row['value']} is newer than supported {SCHEMA_VERSION}"
                 )
 
-    def record_event(self, event: AlarmEvent, topic: str, site_id: str) -> None:
+    def record_event(
+        self,
+        event: AlarmEvent,
+        topic: str,
+        site_id: str,
+        image: ImageAsset | None = None,
+    ) -> None:
         payload = event.payload(site_id)
         serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         with self._lock:
@@ -176,6 +182,21 @@ class SqliteStore:
                         event.occurred_at_ms,
                     ),
                 )
+                if image is not None:
+                    self._connection.execute(
+                        """
+                        INSERT OR REPLACE INTO images(
+                            id, path, sha256, size_bytes, created_at_ms, synced_at_ms
+                        ) VALUES (?, ?, ?, ?, ?, NULL)
+                        """,
+                        (
+                            image.id,
+                            image.path,
+                            image.sha256,
+                            image.size_bytes,
+                            image.created_at_ms,
+                        ),
+                    )
                 self._connection.execute("COMMIT")
             except Exception:
                 self._connection.execute("ROLLBACK")
@@ -289,7 +310,7 @@ class SqliteStore:
             delete_ids: list[str] = []
             for row in rows:
                 expired = now_ms - int(row["created_at_ms"]) > max_age_ms
-                over_quota = total > max_bytes and row["synced_at_ms"] is not None
+                over_quota = total > max_bytes
                 if not (expired or over_quota):
                     continue
                 path = Path(row["path"]).resolve()

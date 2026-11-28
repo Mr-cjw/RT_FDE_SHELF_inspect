@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import threading
@@ -15,6 +16,8 @@ from shelf_inspect.infer_backend.factory import get_engine
 from shelf_inspect.mqtt_client.sender import OutboxWorker, PahoMqttSender
 from shelf_inspect.status import ServiceStatus
 from shelf_inspect.storage.sqlite_store import SqliteStore
+
+logger = logging.getLogger(__name__)
 
 
 def run_service(
@@ -60,9 +63,21 @@ def run_service(
         engine.load_model()
         status.mark_ready()
         pipeline = InspectionPipeline(bundle, store)
+        if bundle.app.screenshot.enabled:
+            try:
+                store.prune_images(
+                    image_root=bundle.app.data_dir / "screenshots",
+                    now_ms=int(time.time() * 1000),
+                    max_age_ms=bundle.app.screenshot.max_age_ms,
+                    max_bytes=bundle.app.screenshot.max_bytes,
+                )
+            except Exception:
+                logger.exception("startup screenshot pruning failed")
         for camera in bundle.cameras:
             if camera.enabled:
-                sources.append(create_source(camera))
+                source = create_source(camera)
+                sources.append(source)
+                status.update_camera(camera.id, source.health())
 
         token = os.environ.get(bundle.app.api.token_env) or None
         api = ApiServer(
@@ -98,15 +113,18 @@ def run_service(
                 break
             for source in sources:
                 frame = source.read()
+                try:
+                    status.update_camera(source.camera_id, source.health())
+                except Exception as exc:
+                    status.update_camera(
+                        source.camera_id,
+                        {"connected": False, "last_error": str(exc)},
+                    )
                 if frame is None:
                     continue
                 try:
                     detections = engine.infer(frame)
-                    events = pipeline.process_detections(
-                        frame.camera_id,
-                        detections,
-                        frame.timestamp_ms,
-                    )
+                    events = pipeline.process_frame(frame, detections)
                     status.mark_frame()
                     if events:
                         status.mark_events(len(events))

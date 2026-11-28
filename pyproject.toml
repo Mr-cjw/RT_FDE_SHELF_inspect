@@ -8,12 +8,22 @@ version = "0.1.0"
 description = "Edge retail shelf inspection FDE toolkit with a vendor-neutral inference boundary."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Mr-cjw" }]
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "cryptography>=42", "jsonschema>=4"]
+dev = [
+  "pytest>=8",
+  "ruff>=0.6",
+  "cryptography>=42",
+  "jsonschema>=4",
+  "numpy>=1.26",
+  "opencv-python-headless>=4.9",
+  "onnx>=1.16",
+  "onnxruntime>=1.18",
+]
 mqtt = ["paho-mqtt>=2.1"]
 onnx = ["numpy>=1.26", "opencv-python-headless>=4.9", "onnxruntime>=1.18"]
 crypto = ["cryptography>=42"]

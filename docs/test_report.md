@@ -3,11 +3,31 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
-## 本次自动化执行记录
+## 2026-11-28 Sprint 1 自动化执行记录
+
+- 全量测试：`42 passed`
+- 说明：测试在 Python 3.12 容器中安装 `.[dev]` 后执行，包含 ONNX Runtime 契约测试
+- 本地 Python 3.14：`41 passed, 1 skipped`（本机未安装 ONNX Runtime）
+- Ruff 静态检查：通过
+- Docker 镜像：包含 ONNX Runtime、OpenCV、MQTT 和 crypto extras，构建成功；镜像约 663 MiB
+- 容器 smoke test：`/healthz`、`/readyz` 正常，摄像头健康字段可见
+- 离线包：`159 MiB`，内部 `SHA256SUMS` 校验通过，包含模型清单模板、weights 挂载目录和全部运维脚本
+- 浸泡测试入口：Mock 5 秒快速验证通过（`5 samples`，进程正常退出，最大 RSS 约 29 MiB）
+- ONNX 契约测试：使用运行时生成的常量输出 YOLO ONNX 模型，验证预处理、输出转置、NMS 输入和 Detection 契约
+- 新增验证：
+  - 模型清单版本/格式/类别/输入尺寸/SHA256；
+  - RTSP/USB 断线退避重连状态机；
+  - 告警截图文件、SQLite 图片索引和事件关联；
+  - 摄像头连接状态对 `/readyz` 的影响；
+  - `file` 视频回放源和 OpenCV 画面读取；
+  - 截图硬磁盘配额清理。
+- 未执行：真实 YOLO 权重、真实 RTSP 30 分钟浸泡、RK3588、昇腾 310B、VLM 延迟
+
+## 2026-11-27 软件基线记录
 
 - 日期：2026-11-27
 - Python：3.14.4（本地）/ 3.12（Docker 镜像）
-- 单元与接口测试：29 passed
+- 单元与接口测试：29 passed（当时基线）
 - 静态检查：ruff passed
 - Docker 镜像：`docker build -f docker/Dockerfile -t rt-fde-shelf-inspect:test .` 成功
 - 容器 smoke test：Mock 后端启动成功，`/healthz` 与 `/readyz` 返回正常
@@ -26,13 +46,17 @@
 
 覆盖范围：
 
-- 配置解析、profile 合并和重复 ID 拒绝；
-- 状态机短抖动、告警确认、恢复确认、冷却和低置信度；
+- 配置解析、profile 合并、JSON Schema 和重复 ID 拒绝；
+- 模型清单版本、格式、类别、输入尺寸和 SHA256；
+- 状态机短抖动、告警确认、恢复确认、冷却、未知观测和低置信度；
 - ROI 中心点判定；
 - 资源准入；
-- SQLite 事件、outbox 退避和在线备份；
+- SQLite 事件、outbox 退避、在线备份和图片配额；
+- 告警截图与事件关联；
+- RTSP/USB 断线退避重连；
+- ONNX 后端合成模型契约测试；
 - 发布清单哈希、路径逃逸和健康检查回滚；
-- API token 鉴权；
+- API token 鉴权和 `/readyz` 摄像头健康；
 - VLM JSON 输出校验；
 - CLI check/demo。
 

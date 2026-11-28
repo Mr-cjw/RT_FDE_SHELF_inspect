@@ -22,7 +22,11 @@
 - 用 `ffplay` 或 OpenCV 单独测试 RTSP；
 - 检查 H.264/H.265、分辨率、用户名密码和网络 ACL；
 - 检查容器是否能访问摄像头所在网段；
-- 确认宿主机和容器时间同步。
+- 确认宿主机和容器时间同步；
+- 查看 `/readyz` 中该摄像头的 `last_error`、`reconnects` 和
+  `next_attempt_in_ms`；
+- 重连封装只负责按退避时间重新打开视频源，若底层 OpenCV 读取长时间阻塞，
+  仍需在目标设备上验证超时参数和网络策略。
 
 ## MQTT 断连或 outbox 堆积
 
@@ -35,6 +39,14 @@ sqlite3 data/shelf.sqlite3 \
 - 查看 `last_error`；
 - outbox 使用指数退避，恢复后会继续重试；
 - 当前尚未实现 TLS，禁止将匿名 1883 端口暴露到不可信网络。
+
+## 告警没有截图
+
+- 确认 `app_config.json` 中 `screenshot.enabled=true`；
+- 确认运行环境安装了 OpenCV；
+- 查看告警事件 evidence 中是否有 `screenshot_error`；
+- Mock 摄像头没有图像帧，因此不会生成截图；
+- 截图保存失败不会阻断告警落库，但必须进入现场问题清单。
 
 ## 磁盘空间不足
 

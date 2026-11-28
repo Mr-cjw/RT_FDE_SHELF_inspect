@@ -47,7 +47,22 @@ curl http://127.0.0.1:8080/readyz \
 
 当前 Compose 使用 host 网络和只读根文件系统。数据写入 `./data/`。
 
-## 5. 摄像头配置
+## 5. 模型准备与校验
+
+```bash
+cp weights/model_manifest.example.json weights/shelf-model.json
+python scripts/export_yolo_onnx.py \
+  --weights /path/to/shelf.pt \
+  --output weights/shelf.onnx \
+  --manifest weights/shelf-model.json \
+  --model-version shelf-yolov8n-2026.11.28 \
+  --license to-be-reviewed
+shelf-inspect check --profile onnx_pc --load-backend
+```
+
+`onnx_pc`、`rk3588` 和 `ascend310b` profile 默认启用严格模型清单校验。模型版本、格式、类别表、输入尺寸或 SHA256 不一致时，后端拒绝加载。
+
+## 6. 摄像头配置
 
 1. 在 `config/camera_config.json` 中设置 `source.type` 为 `rtsp` 或 `usb`；
 2. RTSP 密码建议使用环境变量占位符，不写入 Git；
@@ -62,7 +77,16 @@ curl http://127.0.0.1:8080/readyz \
 }
 ```
 
-## 6. 后端切换
+无摄像头时可使用本地视频回放：
+
+```json
+{
+  "type": "file",
+  "uri": "/data/samples/shelf-demo.mp4"
+}
+```
+
+## 7. 后端切换
 
 ```bash
 # PC ONNX
@@ -84,7 +108,7 @@ shelf-inspect check --profile ascend310b --load-backend
 - 预处理/后处理契约；
 - 目标硬件实测记录。
 
-## 7. 离线安装包
+## 8. 离线安装包
 
 `scripts/package_offline.sh` 生成包含镜像、配置、脚本和文档的发布包。发布与安装必须使用同一版本，并在 `SHA256SUMS` 校验通过后加载镜像。
 
@@ -95,10 +119,24 @@ shelf-inspect check --profile ascend310b --load-backend
 
 脚本当前用于本地试点，尚未接管系统驱动安装和硬件厂商运行时部署。
 
-## 8. 启动后检查
+## 9. 启动后检查
 
 - `/healthz` 返回 200；
 - `/readyz` 中 `backend_ready=true` 且最近帧心跳未超时；
 - SQLite 文件位于 `data/shelf.sqlite3`；
+- 告警截图位于 `data/screenshots/`，并登记到 SQLite，超过 TTL 或配额后清理；
+- `/readyz` 中每台摄像头有 `connected`、`reconnects` 和 `last_error`；
 - MQTT 关闭时 outbox 会累积但不会丢事件；
 - 日志中的 `config_hash`、`model_version` 与发布记录一致。
+
+## 10. 浸泡测试
+
+```bash
+# Mock 软件稳定性测试
+./scripts/soak_test.sh 1800
+
+# 真实 ONNX 模型测试
+./scripts/soak_test.sh 1800 onnx_pc
+```
+
+报告写入 `logs/soak-*/summary.json` 和 `samples.ndjson`。没有真实权重和摄像头时，只能证明进程、API、SQLite 和资源曲线稳定，不能证明模型精度。

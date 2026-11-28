@@ -81,3 +81,22 @@ def test_image_pruning(tmp_path: Path) -> None:
         assert store.health()["images"] == 0
     finally:
         store.close()
+
+
+def test_image_quota_is_a_hard_limit(tmp_path: Path) -> None:
+    root = tmp_path / "images"
+    root.mkdir()
+    paths = []
+    for index in range(3):
+        path = root / f"{index}.jpg"
+        path.write_bytes(b"x" * 10)
+        paths.append(path)
+    store = SqliteStore(tmp_path / "shelf.sqlite3")
+    try:
+        for index, path in enumerate(paths):
+            store.register_image(str(index), path, f"{index:064x}", 1000 + index)
+        removed = store.prune_images(root, now_ms=2000, max_age_ms=100000, max_bytes=15)
+        assert removed == 2
+        assert store.health()["images"] == 1
+    finally:
+        store.close()

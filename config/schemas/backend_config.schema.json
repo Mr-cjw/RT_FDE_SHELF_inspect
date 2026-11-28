@@ -2,39 +2,119 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "backend_config",
   "type": "object",
-  "required": ["schema_version", "backend_type", "class_names", "input", "postprocess"],
+  "required": [
+    "schema_version",
+    "backend_type",
+    "class_names",
+    "input",
+    "postprocess"
+  ],
   "properties": {
-    "schema_version": {"const": "1.0"},
-    "backend_type": {"enum": ["mock", "onnx", "rknn", "cann"]},
-    "model_path": {"type": "string"},
-    "model_version": {"type": "string"},
-    "device_id": {"type": "string"},
-    "class_names": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "schema_version": {
+      "const": "1.0"
+    },
+    "backend_type": {
+      "enum": [
+        "mock",
+        "onnx",
+        "rknn",
+        "cann"
+      ]
+    },
+    "model_path": {
+      "type": "string"
+    },
+    "model_version": {
+      "type": "string"
+    },
+    "device_id": {
+      "type": "string"
+    },
+    "class_names": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
     "input": {
       "type": "object",
-      "required": ["width", "height", "layout", "color_order"],
+      "required": [
+        "width",
+        "height",
+        "layout",
+        "color_order"
+      ],
       "properties": {
-        "width": {"type": "integer", "minimum": 1},
-        "height": {"type": "integer", "minimum": 1},
-        "layout": {"enum": ["nchw", "nhwc"]},
-        "color_order": {"enum": ["rgb", "bgr"]},
-        "scale": {"type": "number"},
-        "mean": {"type": "array", "items": {"type": "number"}},
-        "std": {"type": "array", "items": {"type": "number"}}
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "layout": {
+          "enum": [
+            "nchw",
+            "nhwc"
+          ]
+        },
+        "color_order": {
+          "enum": [
+            "rgb",
+            "bgr"
+          ]
+        },
+        "scale": {
+          "type": "number"
+        },
+        "mean": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "std": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
       },
       "additionalProperties": false
     },
     "postprocess": {
       "type": "object",
-      "required": ["confidence_threshold", "iou_threshold", "max_detections"],
+      "required": [
+        "confidence_threshold",
+        "iou_threshold",
+        "max_detections"
+      ],
       "properties": {
-        "confidence_threshold": {"type": "number", "minimum": 0, "maximum": 1},
-        "iou_threshold": {"type": "number", "minimum": 0, "maximum": 1},
-        "max_detections": {"type": "integer", "minimum": 1}
+        "confidence_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "iou_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "max_detections": {
+          "type": "integer",
+          "minimum": 1
+        }
       },
       "additionalProperties": false
     },
-    "options": {"type": "object"}
+    "options": {
+      "type": "object"
+    },
+    "manifest_path": {
+      "type": "string"
+    }
   },
   "additionalProperties": false
 }

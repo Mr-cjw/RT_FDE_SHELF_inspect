@@ -3,5 +3,9 @@
   "model_path": "./weights/shelf.om",
   "model_version": "cann-unverified",
   "device_id": "0",
-  "options": {"adapter_module": ""}
+  "options": {
+    "adapter_module": "",
+    "strict_manifest": true
+  },
+  "manifest_path": "./weights/shelf-model.json"
 }

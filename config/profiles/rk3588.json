@@ -3,5 +3,9 @@
   "model_path": "./weights/shelf.rknn",
   "model_version": "rknn-unverified",
   "device_id": "0",
-  "options": {"npu_core_mask": 0}
+  "options": {
+    "npu_core_mask": 0,
+    "strict_manifest": true
+  },
+  "manifest_path": "./weights/shelf-model.json"
 }

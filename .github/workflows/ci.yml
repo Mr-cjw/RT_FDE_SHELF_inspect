@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -19,10 +20,40 @@ jobs:
       - name: Install
         run: pip install -e '.[dev]'
       - name: Compile
-        run: python -m compileall -q src tests
+        run: python -m compileall -q src tests scripts/export_yolo_onnx.py
       - name: Test
         run: pytest -q
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests scripts/export_yolo_onnx.py
       - name: Demo
         run: python -m shelf_inspect demo
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose
+        run: docker compose --env-file .env.example -f docker/docker-compose.yml config --quiet
+      - name: Build image
+        run: docker build -f docker/Dockerfile -t rt-fde-shelf-inspect:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name shelf-ci \
+            --read-only \
+            --tmpfs /tmp:rw,size=64m \
+            --tmpfs /app/data:rw,size=64m,mode=1777 \
+            --security-opt no-new-privileges:true \
+            --cap-drop ALL \
+            rt-fde-shelf-inspect:ci
+          for i in $(seq 1 20); do
+            if docker exec shelf-ci python -c \
+              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec shelf-ci python -c \
+            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"
+      - name: Cleanup
+        if: always()
+        run: docker rm -f shelf-ci || true

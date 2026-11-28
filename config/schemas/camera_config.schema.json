@@ -19,7 +19,7 @@
             "type": "object",
             "required": ["type", "uri"],
             "properties": {
-              "type": {"enum": ["mock", "rtsp", "usb"]},
+              "type": {"enum": ["mock", "rtsp", "usb", "file"]},
               "uri": {"type": "string"},
               "reconnect_delay_ms": {"type": "integer", "minimum": 1}
             },

@@ -6,6 +6,7 @@ from shelf_inspect.config import BackendConfig
 from shelf_inspect.models import Detection, Frame
 
 from .base import BackendUnavailable, BaseInfer
+from .manifest import verify_model_manifest
 
 
 class CannBackend(BaseInfer):
@@ -22,6 +23,7 @@ class CannBackend(BaseInfer):
         self.delegate = None
 
     def load_model(self) -> None:
+        verify_model_manifest(self.config)
         module_name = str(self.config.options.get("adapter_module", "")).strip()
         if not module_name:
             raise BackendUnavailable(

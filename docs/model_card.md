@@ -2,6 +2,8 @@
 
 > 每次发布模型必须填写。没有模型卡、哈希和实机验收记录，不得进入交付包。
 
+机器可读清单模板位于 `weights/model_manifest.example.json`，Schema 位于 `config/schemas/model_manifest.schema.json`。严格模式下，模型版本、格式、类别表、输入尺寸和 SHA256 必须与清单一致。
+
 ## 基本信息
 
 - 模型名称：

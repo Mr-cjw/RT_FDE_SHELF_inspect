@@ -43,6 +43,15 @@ class Frame:
 
 
 @dataclass(frozen=True)
+class ImageAsset:
+    id: str
+    path: str
+    sha256: str
+    size_bytes: int
+    created_at_ms: int
+
+
+@dataclass(frozen=True)
 class RoiObservation:
     camera_id: str
     roi_id: str

@@ -63,6 +63,8 @@ def _check(args: argparse.Namespace) -> int:
                 "profile": bundle.profile,
                 "backend": bundle.backend.backend_type,
                 "model_path": bundle.backend.model_path,
+                "manifest_path": bundle.backend.manifest_path,
+                "strict_manifest": bool(bundle.backend.options.get("strict_manifest", False)),
                 "cameras": len(bundle.cameras),
                 "rois": sum(len(camera.rois) for camera in bundle.cameras),
                 "data_dir": str(bundle.app.data_dir),

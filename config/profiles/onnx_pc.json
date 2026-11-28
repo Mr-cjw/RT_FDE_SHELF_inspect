@@ -3,5 +3,11 @@
   "model_path": "./weights/shelf.onnx",
   "model_version": "onnx-unverified",
   "device_id": "cpu",
-  "options": {"providers": ["CPUExecutionProvider"]}
+  "options": {
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "strict_manifest": true
+  },
+  "manifest_path": "./weights/shelf-model.json"
 }

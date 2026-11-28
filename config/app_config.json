@@ -10,5 +10,11 @@
   "runtime": {
     "heartbeat_timeout_ms": 15000,
     "outbox_interval_ms": 2000
+  },
+  "screenshot": {
+    "enabled": true,
+    "jpeg_quality": 85,
+    "max_age_ms": 604800000,
+    "max_bytes": 1073741824
   }
 }

@@ -4,20 +4,32 @@
   "model_path": "",
   "model_version": "mock-0.1",
   "device_id": "auto",
-  "class_names": ["product", "empty_slot"],
+  "class_names": [
+    "product",
+    "empty_slot"
+  ],
   "input": {
     "width": 640,
     "height": 640,
     "layout": "nchw",
     "color_order": "rgb",
     "scale": 0.00392156862745098,
-    "mean": [0.0, 0.0, 0.0],
-    "std": [1.0, 1.0, 1.0]
+    "mean": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "std": [
+      1.0,
+      1.0,
+      1.0
+    ]
   },
   "postprocess": {
     "confidence_threshold": 0.35,
     "iou_threshold": 0.45,
     "max_detections": 100
   },
-  "options": {}
+  "options": {},
+  "manifest_path": ""
 }

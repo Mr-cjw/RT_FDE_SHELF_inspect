@@ -11,14 +11,16 @@
 | 配置加载与校验 | 已实现 | JSON 配置、环境变量、profile 合并、ROI 与阈值检查 |
 | 推理抽象层 | 已实现 | `mock / onnx / rknn / cann` 工厂与统一 Detection 契约 |
 | Mock 推理链路 | 已实现 | 无模型即可跑通 ROI → 状态机 → SQLite → outbox |
-| ONNX YOLOv8 适配 | 代码已实现，未实机验证 | 需要安装 `.[onnx]` 并提供模型文件 |
+| ONNX YOLOv8 适配 | 合成模型契约测试通过，真实模型未验证 | 需要安装 `.[onnx]` 并提供模型文件与模型清单 |
 | RK3588 RKNN 适配 | 适配器已实现，未实机验证 | 需要目标板、RKNN Runtime 和 `.rknn` 模型 |
 | 昇腾 CANN 适配 | 接口已实现，待厂商适配 | 通过 `adapter_module` 注入 OM 执行实现 |
 | 时序状态机 | 已实现并单测 | 时间窗确认、恢复确认、冷却、低置信度保护 |
 | SQLite 事件与 outbox | 已实现并单测 | WAL、幂等事件 ID、失败退避、在线备份 |
 | 资源准入控制 | 已实现并单测 | 保障高优先级任务，低优先级按阈值拒绝 |
-| 健康检查 API | 已实现 | `/healthz`、`/readyz`、事件查询 |
-| 视频接入 | Mock 已实现 | RTSP/USB 通过 OpenCV 适配，尚未做现场稳定性验证 |
+| 健康检查 API | 已实现 | `/healthz`、`/readyz`、事件查询、摄像头健康状态 |
+| 告警截图与配额 | 已实现并单测 | 告警截图、SQLite 图片索引、按 TTL/配额清理 |
+| 模型清单校验 | 已实现并单测 | 版本、格式、类别、输入尺寸和 SHA256 校验 |
+| 视频接入 | Mock + 重连封装已实现 | RTSP/USB 断线退避重连已有单测，尚未做真实网络稳定性验证 |
 | VLM 协同 | 边界与 JSON 校验已实现 | 不内置 VLM 模型，默认关闭 |
 | Docker MVP | 已实现 | 单服务、只读根文件系统、健康检查 |
 | 签名发布包校验 | 已实现并单测 | Ed25519 签名、SHA256 清单、路径穿越防护 |
@@ -133,6 +135,8 @@ curl http://127.0.0.1:8080/healthz
 说明：
 
 - Compose 使用 Linux `host` 网络，方便边缘设备上的本地 API 和后续 MQTT 接入；
+- 镜像包含 ONNX Runtime、OpenCV、MQTT 和签名校验依赖；
+- `weights/` 以只读方式挂载，真实模型和模型清单必须一起提供；
 - 根文件系统只读，`data/` 是唯一应用持久目录；
 - `SHELF_API_TOKEN` 为空时，仅允许回环地址访问；
 - 默认 MQTT 关闭，避免把匿名 broker 暴露在门店网络。
@@ -152,7 +156,21 @@ shelf-inspect serve --profile onnx_pc
 - 模型输出布局与 `config/backend_config.json` 的 `class_names` 一致；
 - 输入尺寸、归一化、颜色顺序、NMS 阈值与导出模型一致；
 - 必须通过后端契约测试后才能上线；
-- 模型文件不进入 Git，放在 `weights/` 或挂载目录。
+- 导出脚本依赖团队自行审核的 Ultralytics 版本，未加入默认依赖；
+- 模型文件不进入 Git，放在 `weights/` 或挂载目录；
+- 先复制 `weights/model_manifest.example.json`，填写真实版本和 SHA256；
+- 硬件 profile 默认启用 `strict_manifest=true`，清单不匹配会拒绝启动。
+
+导出示例：
+
+```bash
+python scripts/export_yolo_onnx.py \
+  --weights /path/to/shelf.pt \
+  --output weights/shelf.onnx \
+  --manifest weights/shelf-model.json \
+  --model-version shelf-yolov8n-2026.11.28 \
+  --license to-be-reviewed
+```
 
 ## 6. RKNN / CANN 状态
 
@@ -186,6 +204,8 @@ def create_backend(config) -> BaseInfer:
 | `mqtt_config.json` | broker、凭据环境变量、QoS |
 | `ops_config.json` | 发布包和快照策略 |
 
+截图、保留周期和磁盘配额配置在 `app_config.json` 的 `screenshot` 节；模型清单通过 `backend_config.json` / profile 的 `manifest_path` 指定。
+
 - ROI 使用归一化坐标；
 - 密钥和密码通过环境变量注入；
 - 修改配置后先执行 `shelf-inspect check`；
@@ -197,19 +217,23 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前测试覆盖：
+当前自动化测试共 42 项，其中 ONNX 契约测试需要 ONNX Runtime；测试覆盖：
 
-- 配置解析与 profile 合并；
-- 状态机短抖动、确认、恢复、冷却和低置信度；
+- 配置解析、profile 合并和 JSON Schema；
+- 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；
 - ROI 判定；
 - 调度准入；
-- SQLite 事件、outbox 退避和备份；
+- SQLite 事件、outbox 退避、备份和图片配额；
+- 告警截图、图片索引和事件关联；
+- RTSP/USB 断线退避重连；
+- ONNX 合成模型契约测试；
+- 模型清单版本/SHA256 校验；
 - 发布清单哈希与失败回滚；
 - API 鉴权；
 - VLM 输出 JSON 字段校验；
 - CLI demo 和 check。
 
-**尚未完成**：真实 YOLO 模型精度、RK3588/310B FPS、8 小时稳定性、VLM 延迟、三硬件迁移测试。详见 `docs/test_report.md`。
+**尚未完成**：真实 YOLO 模型精度、真实 RTSP 30 分钟浸泡、RK3588/310B FPS、8 小时稳定性、VLM 延迟、三硬件迁移测试。`scripts/soak_test.sh` 已提供浸泡测试入口。详见 `docs/test_report.md`。
 
 ## 9. 目录结构
 

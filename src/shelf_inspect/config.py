@@ -97,6 +97,7 @@ class PostprocessConfig:
 class BackendConfig:
     backend_type: str
     model_path: str
+    manifest_path: str
     model_version: str
     device_id: str
     class_names: tuple[str, ...]
@@ -130,11 +131,20 @@ class RuntimeConfig:
 
 
 @dataclass(frozen=True)
+class ScreenshotConfig:
+    enabled: bool
+    jpeg_quality: int
+    max_age_ms: int
+    max_bytes: int
+
+
+@dataclass(frozen=True)
 class AppConfig:
     site_id: str
     data_dir: Path
     api: ApiConfig
     runtime: RuntimeConfig
+    screenshot: ScreenshotConfig
 
 
 @dataclass(frozen=True)
@@ -257,8 +267,8 @@ def _parse_cameras(raw: Mapping[str, Any]) -> tuple[CameraConfig, ...]:
                 f"{path}.source.reconnect_delay_ms",
             ),
         )
-        if source.type not in {"mock", "rtsp", "usb"}:
-            raise ConfigError(f"{path}.source.type must be mock, rtsp or usb")
+        if source.type not in {"mock", "rtsp", "usb", "file"}:
+            raise ConfigError(f"{path}.source.type must be mock, rtsp, usb or file")
         rois_raw = _require(camera_raw, "rois", path)
         if not isinstance(rois_raw, list) or not rois_raw:
             raise ConfigError(f"{path}.rois must be a non-empty list")
@@ -338,8 +348,16 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
     data_dir = (root_dir / str(_require(app_raw, "data_dir", "app_config"))).resolve()
     api_raw = _require(app_raw, "api", "app_config")
     runtime_raw = _require(app_raw, "runtime", "app_config")
+    screenshot_raw = _require(app_raw, "screenshot", "app_config")
     if not isinstance(api_raw, dict) or not isinstance(runtime_raw, dict):
         raise ConfigError("app_config.api and app_config.runtime must be objects")
+    if not isinstance(screenshot_raw, dict):
+        raise ConfigError("app_config.screenshot must be an object")
+    jpeg_quality = _positive_int(
+        screenshot_raw.get("jpeg_quality", 85), "app_config.screenshot.jpeg_quality"
+    )
+    if jpeg_quality > 100:
+        raise ConfigError("app_config.screenshot.jpeg_quality must be <= 100")
 
     defaults_raw = _require(alarm_raw, "defaults", "alarm_config")
     if not isinstance(defaults_raw, dict):
@@ -364,9 +382,18 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
     if not isinstance(class_names, list) or not class_names:
         raise ConfigError("backend_config.class_names must be a non-empty list")
 
+    model_path_raw = str(backend_raw.get("model_path", ""))
+    manifest_path_raw = str(backend_raw.get("manifest_path", ""))
+    model_path = (
+        str((root_dir / model_path_raw).resolve()) if model_path_raw else ""
+    )
+    manifest_path = (
+        str((root_dir / manifest_path_raw).resolve()) if manifest_path_raw else ""
+    )
     backend = BackendConfig(
         backend_type=str(_require(backend_raw, "backend_type", "backend_config")),
-        model_path=str(backend_raw.get("model_path", "")),
+        model_path=model_path,
+        manifest_path=manifest_path,
         model_version=str(backend_raw.get("model_version", "unversioned")),
         device_id=str(backend_raw.get("device_id", "auto")),
         class_names=tuple(str(name) for name in class_names),
@@ -492,6 +519,18 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
                 outbox_interval_ms=_positive_int(
                     runtime_raw.get("outbox_interval_ms", 2000),
                     "app_config.runtime.outbox_interval_ms",
+                ),
+            ),
+            screenshot=ScreenshotConfig(
+                enabled=bool(screenshot_raw.get("enabled", True)),
+                jpeg_quality=jpeg_quality,
+                max_age_ms=_positive_int(
+                    screenshot_raw.get("max_age_ms", 604800000),
+                    "app_config.screenshot.max_age_ms",
+                ),
+                max_bytes=_positive_int(
+                    screenshot_raw.get("max_bytes", 1073741824),
+                    "app_config.screenshot.max_bytes",
                 ),
             ),
         ),

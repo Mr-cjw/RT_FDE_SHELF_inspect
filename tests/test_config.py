@@ -18,6 +18,8 @@ def test_default_config_loads(config_dir: Path) -> None:
     policy = bundle.alarm.for_roi("cam-01", "roi-a1")
     assert policy.confirm_ms == 4000
     assert policy.recover_ms == 3000
+    assert bundle.app.screenshot.enabled is True
+    assert bundle.app.screenshot.jpeg_quality == 85
     assert len(bundle.config_hash) == 16
 
 
@@ -26,6 +28,8 @@ def test_profile_overrides_backend(config_dir: Path) -> None:
     assert bundle.profile == "rk3588"
     assert bundle.backend.backend_type == "rknn"
     assert bundle.backend.model_path.endswith("shelf.rknn")
+    assert bundle.backend.manifest_path.endswith("shelf-model.json")
+    assert bundle.backend.options["strict_manifest"] is True
 
 
 def test_duplicate_camera_rejected(config_dir: Path, tmp_path: Path) -> None:
@@ -55,3 +59,13 @@ def test_checked_in_configs_match_schemas(config_dir: Path) -> None:
             (config_dir / "schemas" / f"{name}.schema.json").read_text(encoding="utf-8")
         )
         jsonschema.validate(raw, schema)
+
+
+def test_model_manifest_example_matches_schema(config_dir: Path) -> None:
+    jsonschema = pytest.importorskip("jsonschema")
+    root = config_dir.parent
+    raw = json.loads((root / "weights" / "model_manifest.example.json").read_text(encoding="utf-8"))
+    schema = json.loads(
+        (config_dir / "schemas" / "model_manifest.schema.json").read_text(encoding="utf-8")
+    )
+    jsonschema.validate(raw, schema)

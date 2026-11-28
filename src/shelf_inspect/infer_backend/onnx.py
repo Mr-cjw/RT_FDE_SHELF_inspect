@@ -4,6 +4,7 @@ from shelf_inspect.config import BackendConfig
 from shelf_inspect.models import Detection, Frame
 
 from .base import BackendUnavailable, BaseInfer
+from .manifest import verify_model_manifest
 from .yolo_postprocess import postprocess_yolo_output
 
 
@@ -15,6 +16,7 @@ class OnnxBackend(BaseInfer):
         self.input_name: str | None = None
 
     def load_model(self) -> None:
+        verify_model_manifest(self.config)
         try:
             import onnxruntime as ort
         except ImportError as exc:

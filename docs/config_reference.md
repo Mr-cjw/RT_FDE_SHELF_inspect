@@ -13,10 +13,14 @@
 | `api.token_env` | Bearer token 的环境变量名 |
 | `runtime.heartbeat_timeout_ms` | 首帧/最近帧心跳超时 |
 | `runtime.outbox_interval_ms` | outbox 扫描周期 |
+| `screenshot.enabled` | 是否在告警打开时保存截图 |
+| `screenshot.jpeg_quality` | JPEG 质量 1–100 |
+| `screenshot.max_age_ms` | 截图最长保留时间 |
+| `screenshot.max_bytes` | 截图目录硬配额；超限时淘汰最旧图片，可能包括尚未同步的图片 |
 
 ## camera_config.json
 
-- `cameras[].source.type`: `mock`、`rtsp`、`usb`；
+- `cameras[].source.type`: `mock`、`rtsp`、`usb`、`file`；其中 `file` 用于本地视频回放测试。
 - `cameras[].rois[].polygon`: 至少三个归一化 `[x,y]` 点；
 - ROI 按摄像头独立命名，`camera_id/roi_id` 是告警事件唯一键的一部分；
 - 当前 ROI 评估使用检测框中心点落入多边形的方式。
@@ -36,6 +40,7 @@
 ## backend_config.json
 
 - `backend_type`: `mock`、`onnx`、`rknn`、`cann`；
+- `manifest_path`: 模型清单路径；硬件 profile 默认开启 `strict_manifest`；
 - `class_names`: 当前约定包含 `product` 和 `empty_slot`；
 - `input`: 尺寸、layout、颜色顺序、归一化参数；
 - `postprocess`: 置信度、IoU、最大检测数；

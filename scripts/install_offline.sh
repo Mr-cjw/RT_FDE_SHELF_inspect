@@ -18,10 +18,17 @@ for image in "$WORK"/images/*.tar; do
 done
 
 mkdir -p "$INSTALL_DIR"
-for item in config docker docs scripts; do
+for item in config docker docs scripts weights; do
   if [ -d "$WORK/$item" ]; then
-    mkdir -p "$INSTALL_DIR/$item"
-    cp -a "$WORK/$item/." "$INSTALL_DIR/$item/"
+    if [ "$item" = "config" ] && [ -d "$INSTALL_DIR/config" ]; then
+      # Preserve a live site configuration. Review and merge the packaged
+      # defaults from config.new instead of silently overwriting ROI settings.
+      mkdir -p "$INSTALL_DIR/config.new"
+      cp -a "$WORK/config/." "$INSTALL_DIR/config.new/"
+    else
+      mkdir -p "$INSTALL_DIR/$item"
+      cp -a "$WORK/$item/." "$INSTALL_DIR/$item/"
+    fi
   fi
 done
 for file in README.md LICENSE THIRD_PARTY_NOTICES.md .env.example; do

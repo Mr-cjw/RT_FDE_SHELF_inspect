@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "model_manifest",
+  "type": "object",
+  "required": ["model_version", "format", "class_names", "input_shape", "sha256"],
+  "properties": {
+    "model_version": {"type": "string", "minLength": 1},
+    "format": {"enum": ["onnx", "rknn", "om"]},
+    "class_names": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "input_shape": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {"type": "integer", "minimum": 1}
+    },
+    "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+    "license": {"type": "string"},
+    "quantization": {"type": "string"},
+    "training_dataset": {"type": "string"},
+    "calibration_dataset": {"type": "string"},
+    "notes": {"type": "string"}
+  },
+  "additionalProperties": true
+}

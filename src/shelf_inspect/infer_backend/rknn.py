@@ -6,6 +6,7 @@ from shelf_inspect.config import BackendConfig
 from shelf_inspect.models import Detection, Frame
 
 from .base import BackendUnavailable, BaseInfer
+from .manifest import verify_model_manifest
 from .yolo_postprocess import postprocess_yolo_output
 
 
@@ -23,6 +24,7 @@ class RknnBackend(BaseInfer):
         self.runtime = None
 
     def load_model(self) -> None:
+        verify_model_manifest(self.config)
         try:
             from rknnlite.api import RKNNLite
         except ImportError as exc:

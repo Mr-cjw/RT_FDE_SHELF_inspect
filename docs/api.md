@@ -31,7 +31,23 @@ Authorization: Bearer <token>
 
 ## GET /readyz
 
-需要鉴权。返回后端状态、最近帧心跳、配置哈希、模型版本和 outbox 数量。`ready=false` 时返回 503。
+需要鉴权。返回后端状态、最近帧心跳、摄像头连接状态、配置哈希、模型版本和 outbox 数量。至少一路摄像头连接且心跳正常时 `ready=true`；部分摄像头断开时 `degraded=true`。`ready=false` 时返回 503。
+
+典型摄像头状态：
+
+```json
+{
+  "cameras": {
+    "cam-01": {
+      "connected": true,
+      "frames": 120,
+      "reconnects": 1,
+      "last_error": null,
+      "last_frame_at_ms": 1795770813123
+    }
+  }
+}
+```
 
 ## GET /api/v1/incidents?limit=50
 
