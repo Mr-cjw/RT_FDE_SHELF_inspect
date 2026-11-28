@@ -3,6 +3,18 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
+## 2026-11-28 GitHub Actions 交付流水线
+
+- Workflow：`ci`，成功运行 `46154655825`
+- 运行地址：https://github.com/Mr-cjw/RT_FDE_SHELF_inspect/actions/runs/46154655825
+- `test (3.11)`：通过
+- `test (3.12)`：通过，包含 Ruff、92 项测试、ONNX Runtime 契约和 CLI smoke
+- `mqtt`：通过，包含真实 Mosquitto 发布/订阅和 TLS/mTLS smoke
+- `container`：通过，包含 Compose 配置、镜像构建、`/readyz`/看板 smoke、
+  签名离线包生成、SHA256 与 Ed25519 验签
+- Artifact：`rt-fde-shelf-inspect-offline-25`，约 `166621463` 字节
+- CI 使用每次运行临时生成的 Ed25519 密钥；该密钥只用于验证流水线，不是生产信任根
+
 ## 2026-11-28 2/4 路 RTSP、MQTT 补发与故障注入
 
 - 2 路：90 秒，aggregate `9.741 FPS`，cam-01 `5.011 FPS`，cam-02 `4.730 FPS`
