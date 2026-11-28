@@ -42,7 +42,7 @@
 - 完整环境（Python 3.12 + ONNX Runtime + Mosquitto）：`58 passed`
 - 本机 Python 3.14：`56 passed, 2 skipped`（缺少 ONNX Runtime 和默认 broker 地址）
 - MQTT TLS/mTLS：临时 CA、服务端证书和客户端证书下真实发布/订阅通过
-- 签名发布包：Ed25519 `manifest.json` 生成和镜像内验签通过；48 个文件校验成功
+- 签名发布包：Ed25519 `manifest.json` 生成和镜像内验签通过；49 个文件校验成功
 - 安装器安全：签名包缺少公钥时拒绝安装
 - 配置热加载：
   - alarm/scheduler/截图质量与配额热加载测试通过
