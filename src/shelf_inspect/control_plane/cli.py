@@ -6,6 +6,7 @@ import os
 import sys
 
 from shelf_inspect.ops_agent.device_certs import CertificateManagerError, DeviceCertificateManager
+from shelf_inspect.ops_agent.update_agent import DeviceUpdateAgent, UpdateAgentError
 
 from .client import ControlPlaneClient
 from .server import ControlPlaneServer
@@ -29,6 +30,18 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--token-env", default="SHELF_DEVICE_TOKEN")
     check.add_argument("--current-version", required=True)
     check.add_argument("--health-json", default="{}")
+
+    update = sub.add_parser("update-once", help="download, verify and activate one signed update")
+    update.add_argument("--url", required=True)
+    update.add_argument("--token-env", default="SHELF_DEVICE_TOKEN")
+    update.add_argument("--current-version", required=True)
+    update.add_argument("--public-key-env", default="SHELF_RELEASE_PUBLIC_KEY")
+    update.add_argument("--state-dir", default="./data/updates")
+    update.add_argument("--healthcheck-command", required=True)
+    update.add_argument("--rollback-command", default="")
+    update.add_argument("--download-token-env", default="")
+    update.add_argument("--max-download-bytes", type=int, default=512 * 1024 * 1024)
+    update.add_argument("--hook-timeout-sec", type=float, default=120.0)
 
     cert = sub.add_parser("cert", help="manage offline device client certificates")
     cert_sub = cert.add_subparsers(dest="cert_command", required=True)
@@ -96,6 +109,59 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
+    if args.command == "update-once":
+        token = os.environ.get(args.token_env, "")
+        public_key = os.environ.get(args.public_key_env, "")
+        if not token:
+            print(f"error: environment variable {args.token_env} is required", file=sys.stderr)
+            return 2
+        if not public_key:
+            print(
+                f"error: environment variable {args.public_key_env} is required",
+                file=sys.stderr,
+            )
+            return 2
+        client = ControlPlaneClient(args.url, token)
+        try:
+            response = client.check_update(args.current_version, {"ready": True})
+            update = response.get("update")
+            if not update:
+                print(json.dumps({"status": "up_to_date", "device": response.get("device")}, ensure_ascii=False, indent=2))
+                return 0
+            download_token = (
+                os.environ.get(args.download_token_env)
+                if args.download_token_env
+                else None
+            )
+            agent = DeviceUpdateAgent(
+                state_dir=args.state_dir,
+                public_key_path=public_key,
+                max_download_bytes=args.max_download_bytes,
+                download_token=download_token,
+                hook_timeout_sec=args.hook_timeout_sec,
+            )
+            outcome = agent.apply(
+                update,
+                healthcheck_command=args.healthcheck_command,
+                rollback_command=args.rollback_command or None,
+            )
+            client.heartbeat(outcome.version, {"update": "applied", "ready": True})
+            print(
+                json.dumps(
+                    {
+                        "status": outcome.status,
+                        "version": outcome.version,
+                        "previous_version": outcome.previous_version,
+                        "release_dir": str(outcome.release_dir),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        except (UpdateAgentError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
     if args.command == "cert":
         manager = DeviceCertificateManager(args.state_dir)
         try:

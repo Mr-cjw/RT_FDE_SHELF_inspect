@@ -12,12 +12,15 @@
 - 发布版本元数据和 Ed25519 manifest 验签；
 - 按设备 ring 分配升级版本；
 - 管理操作审计和远端地址记录；
-- 设备端一次性 check-update 客户端。
+- 设备端一次性 check-update 客户端；
+- 签名 release 下载、SHA256/Ed25519 校验、安全解包；
+- 版本目录 staging、`current` 原子切换、健康钩子和失败回滚。
 
 尚未实现：
 
 - release bundle 上传、分块下载和断点续传；
-- 设备端自动下载、安装、健康检查和回滚编排；
+- 常驻更新 agent、定时轮询、灰度百分比和排期；
+- 容器镜像加载/Compose 重启的通用编排；
 - 多副本、HA、数据库备份中心；
 - 管理 UI、SSO 和 RBAC；
 - 设备 token 与 X.509 身份的自动绑定。
@@ -97,5 +100,40 @@ shelf-control-plane check-update \
   --health-json '{"ready":true,"frames":120}'
 ```
 
-设备检测到 update 后，当前版本还不会自动下载或安装；下一阶段接入签名包下载、
-设备侧验签、健康检查和回滚编排。
+## 一次性自动更新
+
+```bash
+export SHELF_DEVICE_TOKEN="<registration response>"
+export SHELF_RELEASE_PUBLIC_KEY=/secure/release-public.pem
+
+shelf-control-plane update-once \
+  --url http://127.0.0.1:8090 \
+  --current-version 0.1.0 \
+  --state-dir ./data/updates \
+  --healthcheck-command "/opt/shelf/restart-and-check.sh" \
+  --rollback-command "/opt/shelf/restart-previous.sh"
+```
+
+执行链路：
+
+```text
+check-update
+  → 下载 release tar.gz
+  → 检查下载/解包大小
+  → 拒绝绝对路径、..、符号链接和设备文件
+  → 校验 manifest Ed25519 签名和所有文件 SHA256
+  → staging 到 releases/<version>
+  → 原子切换 current 符号链接
+  → 执行 healthcheck command
+  → 成功写 state.json / 失败恢复上次 current 并执行 rollback command
+  → 向控制面回报新版本
+```
+
+健康检查命令和回滚命令通过参数列表执行，不经过 shell；命令环境包含：
+
+- `SHELF_RELEASE_DIR`
+- `SHELF_RELEASE_VERSION`
+- `SHELF_CURRENT_LINK`
+
+当前 agent 负责版本文件目录和 `current` 链接。Docker 镜像加载、容器重启和
+真实业务健康检查需要由团队提供的 hook 脚本完成。

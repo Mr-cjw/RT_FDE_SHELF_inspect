@@ -16,6 +16,7 @@ def test_device_certificate_issue_rotate_revoke_and_crl(tmp_path: Path) -> None:
     ca_path = manager.init_ca("Test Shelf CA")
     ca = x509.load_pem_x509_certificate(ca_path.read_bytes())
     assert ca.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value == "Test Shelf CA"
+    assert (manager.ca_dir / "crl.pem").is_file()
 
     first = manager.issue("edge-001", days=30)
     first_cert = x509.load_pem_x509_certificate(first.cert_path.read_bytes())

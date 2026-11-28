@@ -3,11 +3,11 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
-## 2026-11-28 Sprint 6 自动化执行记录
+## 2026-11-28 Sprint 5B 控制面与设备更新执行记录
 
-- 测试收集：`63 tests`
-- 完整环境（Python 3.12 + ONNX Runtime + Mosquitto）：`63 passed`
-- 本机 Python 3.14：`61 passed, 2 skipped`
+- 测试收集：`67 tests`
+- 全部测试覆盖通过：66 项 broker 环境测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`65 passed, 2 skipped`
 - 控制面：
   - 管理端注册设备并发放一次性 device token
   - token 哈希落库，不保存明文
@@ -15,6 +15,13 @@
   - 设备心跳、版本变化、撤销和审计查询
   - Ed25519 release manifest 验签和 ring rollout 分配
   - Docker 容器内控制面健康、注册和审计 smoke test 通过
+- 设备更新链：
+  - 签名 release 函数下载
+  - manifest SHA256/Ed25519 校验
+  - tar 路径穿越、符号链接和大小上限保护
+  - staging 与 `current` 原子切换
+  - 健康检查失败恢复旧版本
+  - 失败版本可重新下载重试
 - 设备证书：
   - 本地 CA 初始化
   - clientAuth 证书签发

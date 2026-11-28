@@ -133,6 +133,7 @@ class DeviceCertificateManager:
             if not self.registry_path.exists():
                 self._save_registry({"devices": {}, "revoked_serials": []})
                 self.registry_path.chmod(0o600)
+            self._write_crl(key, cert, self._load_registry())
             return cert_path
 
     def issue(self, device_id: str, days: int = 365) -> IssuedCertificate:

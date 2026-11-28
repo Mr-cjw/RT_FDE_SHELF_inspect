@@ -25,6 +25,10 @@
 - [ ] MQTT TLS/mTLS 证书链、主机名和客户端证书可用；
 - [ ] 热加载只应用允许的 alarm/scheduler/截图参数，重启项被拒绝；
 - [ ] 内置看板仅通过 token 查看数据；
+- [ ] 控制面仅通过 TLS/VPN 访问，admin token 不进入日志；
+- [ ] 设备注册、撤销、心跳、ring rollout 和审计可追溯；
+- [ ] 设备 update-once 完成下载、验签、切换、健康检查和回滚演练；
+- [ ] 设备证书轮换和 CRL 已分发到 broker；
 - [ ] 目标硬件 smoke test 通过；
 - [ ] `/healthz`、`/readyz` 通过；
 - [ ] 告警截图、图片索引和保留策略已验证；
