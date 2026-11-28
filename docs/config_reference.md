@@ -47,8 +47,9 @@
 - `postprocess`: 置信度、IoU、最大检测数；
 - `options`: 后端专有参数，例如 ONNX providers、RKNN core mask、CANN adapter module。
 - Mock 后端在图像源没有逐帧检测元数据时，可通过
-  `options.synthetic_detections` 注入测试检测框。该项只用于 RTSP/OpenCV
-  软件在环测试，不得用于准确率验收。
+  `options.synthetic_detections` 注入固定测试检测框，或通过
+  `options.synthetic_cycle` 按 `duration_ms` 周期切换检测结果。两项只用于
+  RTSP/OpenCV 软件在环测试，不得用于准确率验收。
 
 ## scheduler_config.json
 

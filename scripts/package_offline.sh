@@ -27,6 +27,7 @@ cp -a \
   "$ROOT/scripts/rehearse_compose_update.py" \
   "$ROOT/scripts/rtsp_test_server.py" \
   "$ROOT/scripts/rtsp_e2e_soak.py" \
+  "$ROOT/scripts/multi_rtsp_fault_soak.py" \
   "$WORK/scripts/"
 cp -a \
   "$ROOT/README.md" \

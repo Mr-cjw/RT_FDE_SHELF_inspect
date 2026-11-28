@@ -51,6 +51,37 @@ def test_mock_backend_supports_synthetic_image_detections() -> None:
     assert detections[0].confidence == pytest.approx(0.95)
 
 
+def test_mock_backend_supports_synthetic_detection_cycle() -> None:
+    backend = MockBackend(
+        ModelMetadata("mock", "", "synthetic-cycle", "cpu"),
+        class_names=("product", "empty_slot"),
+        options={
+            "synthetic_cycle": [
+                {
+                    "duration_ms": 1000,
+                    "detections": [
+                        {"class_name": "product", "confidence": 0.9, "bbox": [0.1, 0.2, 0.4, 0.7]}
+                    ],
+                },
+                {
+                    "duration_ms": 1000,
+                    "detections": [
+                        {
+                            "class_name": "empty_slot",
+                            "confidence": 0.9,
+                            "bbox": [0.1, 0.2, 0.4, 0.7],
+                        }
+                    ],
+                },
+            ]
+        },
+    )
+    occupied = backend.infer(Frame("cam", 0, 500, image=object()))
+    empty = backend.infer(Frame("cam", 1, 1500, image=object()))
+    assert occupied[0].class_name == "product"
+    assert empty[0].class_name == "empty_slot"
+
+
 def test_unknown_backend_is_rejected(config_dir: Path, monkeypatch) -> None:
     bundle = load_config_bundle(config_dir)
     object.__setattr__(bundle.backend, "backend_type", "not-real")

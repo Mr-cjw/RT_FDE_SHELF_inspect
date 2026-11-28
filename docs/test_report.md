@@ -3,6 +3,20 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
+## 2026-11-28 2/4 路 RTSP、MQTT 补发与故障注入
+
+- 2 路：90 秒，aggregate `9.741 FPS`，cam-01 `5.011 FPS`，cam-02 `4.730 FPS`
+- 4 路：240 秒，`4019` 帧，aggregate `19.394 FPS`，单路约 `4.689–5.001 FPS`
+- 2 路/4 路 `/readyz` 采样均为 100% ready；4 路最大队列深度 1
+- 4 路容器内存峰值 `110694 KiB`；2 路 `76615 KiB`
+- MQTT 断线：2 路场景累积 2 个事件，4 路场景累积 4 个事件；恢复 broker 后
+  backfill 覆盖全部摄像头，outbox pending 最终为 0
+- 截图硬配额：配置 `102400` 字节；4 路场景 `146` 个 alarm event 最终只保留
+  `4` 张截图，磁盘 `102351` 字节，配额淘汰生效
+- 进程重启：4 路场景重启前 6 个 incident、重启后 6 个，ready 恢复约 `5302 ms`
+- 服务退出码均为 0
+- 边界：合成 VP8 流和 Mock 检测周期注入，不是 YOLO 精度、真实摄像头画质或 NPU 性能数据
+
 ## 2026-11-28 合成 RTSP 30 分钟软件闭环
 
 - 环境：Docker 镜像内 Python 3.12、OpenCV、GStreamer RTSP Server 1.28.2、Mosquitto 2
@@ -16,7 +30,7 @@
   camera `reconnects=1`
 - 容器内存：`60876–63047 KiB`，中位数 `61962 KiB`；最大采集队列深度 `1`
 - 结论：验证了无硬件条件下的 RTSP 采集、状态机、截图、持久化、MQTT 和 API 软件链路
-- 签名离线包：160 MiB，55 个文件 SHA256 通过，Ed25519 验签通过
+- 签名离线包：160 MiB，56 个文件 SHA256 通过，Ed25519 验签通过
 - 边界：检测框由 Mock 注入，不能作为 YOLO 精度、真实摄像头画质、NPU 性能或门店验收证据
 
 ## 2026-11-28 真实 Compose 升级与自动回滚演练
@@ -34,9 +48,9 @@
 
 ## 2026-11-28 Sprint 5 控制面与设备更新执行记录
 
-- 测试收集：`91 tests`
-- 全部测试覆盖通过：90 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`89 passed, 2 skipped`
+- 测试收集：`92 tests`
+- 全部测试覆盖通过：91 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`90 passed, 2 skipped`
 - 控制面：
   - 管理端只读看板
   - admin/operator/viewer 三角色 token

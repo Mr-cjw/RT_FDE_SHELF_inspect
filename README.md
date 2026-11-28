@@ -22,6 +22,7 @@
 | 模型清单校验 | 已实现并单测 | 版本、格式、类别、输入尺寸和 SHA256 校验 |
 | 视频接入 | Mock + 重连封装已实现 | RTSP/USB 断线退避重连已有单测；真实摄像头网络稳定性仍需现场验证 |
 | RTSP 软件在环闭环 | 已实现并实测 | 30 分钟合成 VP8 RTSP → OpenCV → 状态机 → 截图/SQLite/MQTT/API；含断流恢复，不代表真实模型/画质验收 |
+| 多路与故障注入 | 已实现并实测 | 2/4 路合成 RTSP、MQTT 断线补发、截图磁盘配额、进程重启数据保留 |
 | 多路采集调度 | 已实现并单测 | 每路独立采集、有界最新帧队列、轮询推理和丢帧指标；实机吞吐待测 |
 | 配置热加载 | 已实现并单测 | alarm、scheduler、截图质量/配额可热加载；摄像头/模型/MQTT 变更要求重启 |
 | MQTT 离线 outbox | 已实现并集成测试 | TTL 合并摘要、失败退避、TLS/mTLS 和发送后清理 |
@@ -237,7 +238,7 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前自动化测试共 91 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
+当前自动化测试共 92 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
 
 - 配置解析、profile 合并和 JSON Schema；
 - 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；
@@ -247,6 +248,7 @@ def create_backend(config) -> BaseInfer:
 - 告警截图、图片索引和事件关联；
 - RTSP/USB 断线退避重连；
 - 合成 RTSP 视频源、真实 OpenCV 解码、Mock 检测注入、截图、MQTT 和 API 端到端链路；
+- 2/4 路合成 RTSP 并发、MQTT 断线补发、截图硬配额和重启数据保留；
 - 多路采集线程、有界队列、轮询公平性和丢帧指标；
 - SQLite v1→v2 outbox 迁移、TTL 合并和发送后清理；
 - 本地 Mosquitto 真实发布/订阅及 TLS/mTLS 集成测试；
@@ -267,7 +269,7 @@ def create_backend(config) -> BaseInfer:
 - VLM 输出 JSON 字段校验；
 - CLI demo 和 check。
 
-**尚未完成**：真实 YOLO 模型精度、真实摄像头 30 分钟浸泡、2/4 路真实吞吐、RK3588/310B FPS、8 小时稳定性、VLM 延迟、三硬件迁移测试。`scripts/soak_test.sh` 和 `scripts/rtsp_e2e_soak.py` 分别提供 Mock/ONNX 与无硬件 RTSP 浸泡入口。详见 `docs/test_report.md`。
+**尚未完成**：真实 YOLO 模型精度、真实摄像头 30 分钟浸泡、2/4 路真实吞吐、RK3588/310B FPS、8 小时稳定性、VLM 延迟、三硬件迁移测试。`scripts/soak_test.sh`、`scripts/rtsp_e2e_soak.py` 和 `scripts/multi_rtsp_fault_soak.py` 分别提供 Mock/ONNX、单路 RTSP 与多路故障注入入口。详见 `docs/test_report.md`。
 
 ## 9. 目录结构
 

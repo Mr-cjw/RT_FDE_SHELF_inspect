@@ -228,3 +228,24 @@ python3 scripts/rtsp_test_server.py --port 8554 --path /shelf
 PYTHONPATH=src python3 scripts/rtsp_e2e_soak.py \
   --skip-build --image rt-fde-shelf-inspect:0.1.0
 ```
+
+
+## 14. 多路与故障注入
+
+2 路/4 路合成 RTSP 并发测试会同时验证：
+
+- 多路 OpenCV 采集和轮询推理；
+- MQTT broker 中断时 outbox 累积，恢复后按原 event ID 补发；
+- 截图磁盘硬配额；
+- 服务容器重启后 SQLite incident/image 索引不丢失。
+
+```bash
+# 2 路短时验证
+PYTHONPATH=src python3 scripts/multi_rtsp_fault_soak.py --cameras 2 --duration-sec 90
+
+# 4 路压力验证
+PYTHONPATH=src python3 scripts/multi_rtsp_fault_soak.py --cameras 4 --duration-sec 240
+```
+
+报告写入 `logs/multi-rtsp-*/summary.json`。检测仍由 Mock 周期注入，不代表真实
+YOLO 精度或目标硬件吞吐。
