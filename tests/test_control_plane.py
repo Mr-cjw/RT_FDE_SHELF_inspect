@@ -386,6 +386,83 @@ def test_control_plane_schema_v2_release_is_migrated_to_approved(tmp_path: Path)
         version = store._connection.execute(
             "SELECT value FROM control_schema_meta WHERE key = 'schema_version'"
         ).fetchone()["value"]
-        assert version == "3"
+        assert version == "4"
+        assert release["required_approvals"] == 1
+        assert release["approvals"] == []
     finally:
+        store.close()
+
+
+def test_named_admin_dual_approval_requires_two_distinct_admins(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    server = ControlPlaneServer(
+        store,
+        "127.0.0.1",
+        0,
+        "admin-secret",
+        extra_identities={
+            "admin-a-token": ("admin", "admin-a"),
+            "admin-b-token": ("admin", "admin-b"),
+            "operator-a-token": ("operator", "operator-a"),
+        },
+        required_approvals_default=2,
+    )
+    try:
+        server.start()
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        status, submitted = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases",
+            "operator-a-token",
+            {
+                "version": "3.0.0",
+                "manifest": {"version": "3.0.0"},
+                "download_url": "https://example.invalid/3.0.0.tar.gz",
+            },
+        )
+        assert status == 201
+        assert submitted["release"]["state"] == "pending_approval"
+        assert submitted["release"]["required_approvals"] == 2
+
+        status, first = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases/3.0.0/approve",
+            "admin-a-token",
+            {"note": "first approval"},
+        )
+        assert status == 200
+        assert first["release"]["state"] == "pending_approval"
+        assert len(first["release"]["approvals"]) == 1
+
+        status, repeated = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases/3.0.0/approve",
+            "admin-a-token",
+            {"note": "duplicate"},
+        )
+        assert status == 200
+        assert repeated["release"]["state"] == "pending_approval"
+        assert len(repeated["release"]["approvals"]) == 1
+
+        status, second = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases/3.0.0/approve",
+            "admin-b-token",
+            {"note": "second approval"},
+        )
+        assert status == 200
+        assert second["release"]["state"] == "approved"
+        assert len(second["release"]["approvals"]) == 2
+
+        status, rollout = _request(
+            "POST",
+            f"{base}/api/v1/admin/rollouts",
+            "operator-a-token",
+            {"release_version": "3.0.0", "rings": ["pilot"], "percentage": 100},
+        )
+        assert status == 201
+        assert rollout["rollout"]["state"] == "active"
+    finally:
+        server.stop()
         store.close()

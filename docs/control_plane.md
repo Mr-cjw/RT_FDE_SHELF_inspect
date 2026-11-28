@@ -48,7 +48,25 @@ http://127.0.0.1:8090/
 operator 提交的 release 进入 `pending_approval`，必须由 admin 审批后才能创建
 rollout。admin 自己提交的 release 直接进入 `approved`，用于紧急维护。
 
-正式审批流的时间窗口、审批人组、SSO 和更细粒度 RBAC 仍待后续。
+### 双人审批
+
+可以通过命名身份让两个不同 admin 分别审批：
+
+```bash
+export SHELF_CONTROL_ADMIN_IDENTITIES="alice:token-a,bob:token-b"
+export SHELF_CONTROL_REQUIRED_APPROVALS=2
+```
+
+当 `required_approvals=2` 时：
+
+1. operator 提交 release；
+2. alice 审批，状态仍为 `pending_approval`；
+3. alice 重复审批不会重复计数；
+4. bob 审批后自动进入 `approved`；
+5. 此时才允许创建 rollout。
+
+命名身份也支持 operator/viewer，格式均为 `name:token`。正式 SSO、审批组和
+审批时效仍待后续。
 
 ## 启动
 

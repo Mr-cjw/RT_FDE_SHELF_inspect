@@ -39,6 +39,8 @@ class ControlPlaneServer:
         require_signed_releases: bool = False,
         operator_token: str | None = None,
         viewer_token: str | None = None,
+        extra_identities: dict[str, tuple[str, str]] | None = None,
+        required_approvals_default: int = 1,
     ) -> None:
         if not admin_token:
             raise ValueError("admin_token is required")
@@ -50,6 +52,13 @@ class ControlPlaneServer:
         self.admin_token = admin_token
         self.operator_token = operator_token
         self.viewer_token = viewer_token
+        self.extra_identities = dict(extra_identities or {})
+        if not 1 <= required_approvals_default <= 10:
+            raise ValueError("required_approvals_default must be between 1 and 10")
+        for token, (role, actor_id) in self.extra_identities.items():
+            if not token or role not in {"admin", "operator", "viewer"} or not actor_id:
+                raise ValueError("invalid named identity")
+        self.required_approvals_default = required_approvals_default
         self.release_public_key = release_public_key
         self.require_signed_releases = require_signed_releases
         self._httpd: ThreadingHTTPServer | None = None
@@ -97,17 +106,21 @@ class ControlPlaneServer:
                     return None
                 return header[7:].strip() or None
 
-            def _role_for_token(self) -> str | None:
+            def _identity_for_token(self) -> dict[str, str] | None:
                 token = self._bearer_token()
                 if not token:
                     return None
                 if hmac.compare_digest(token, server.admin_token):
-                    return "admin"
+                    return {"role": "admin", "actor_id": "admin"}
                 if server.operator_token and hmac.compare_digest(token, server.operator_token):
-                    return "operator"
+                    return {"role": "operator", "actor_id": "operator"}
                 if server.viewer_token and hmac.compare_digest(token, server.viewer_token):
-                    return "viewer"
-                return None
+                    return {"role": "viewer", "actor_id": "viewer"}
+                identity = server.extra_identities.get(token)
+                if identity is None:
+                    return None
+                role, actor_id = identity
+                return {"role": role, "actor_id": actor_id}
 
             def _authorized_device(self) -> dict[str, Any] | None:
                 token = self._bearer_token()
@@ -148,8 +161,8 @@ class ControlPlaneServer:
                         )
                         return
                     if url.path.startswith("/api/v1/admin/"):
-                        role = self._role_for_token()
-                        if role is None:
+                        identity = self._identity_for_token()
+                        if identity is None:
                             self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                             return
                         self._admin_get(url.path, parse_qs(url.query))
@@ -201,11 +214,11 @@ class ControlPlaneServer:
                     if not url.path.startswith("/api/v1/admin/"):
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
                         return
-                    role = self._role_for_token()
-                    if role is None:
+                    identity = self._identity_for_token()
+                    if identity is None:
                         self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                         return
-                    self._admin_post(url.path, role)
+                    self._admin_post(url.path, identity)
                 except KeyError as exc:
                     self._send_json(
                         HTTPStatus.BAD_REQUEST,
@@ -240,7 +253,9 @@ class ControlPlaneServer:
                     return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 
-            def _admin_post(self, path: str, role: str) -> None:
+            def _admin_post(self, path: str, identity: dict[str, str]) -> None:
+                role = identity["role"]
+                actor_id = identity["actor_id"]
                 if role not in {"admin", "operator"}:
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": "operator_role_required"})
                     return
@@ -262,14 +277,14 @@ class ControlPlaneServer:
                     if action == "approve":
                         release = server.store.approve_release(
                             version,
-                            actor_id=role,
+                            actor_id=actor_id,
                             note=str(note) if note is not None else None,
                             remote_addr=self._remote(),
                         )
                     else:
                         release = server.store.reject_release(
                             version,
-                            actor_id=role,
+                            actor_id=actor_id,
                             note=str(note) if note is not None else None,
                             remote_addr=self._remote(),
                         )
@@ -283,7 +298,7 @@ class ControlPlaneServer:
                         name=str(body.get("name", body["device_id"])),
                         ring=str(body.get("ring", "pilot")),
                         remote_addr=self._remote(),
-                        actor_id=role,
+                        actor_id=actor_id,
                     )
                     self._send_json(
                         HTTPStatus.CREATED,
@@ -301,7 +316,7 @@ class ControlPlaneServer:
                     if not server.store.revoke_device(
                         device_id,
                         remote_addr=self._remote(),
-                        actor_id=role,
+                        actor_id=actor_id,
                     ):
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
                         return
@@ -326,14 +341,20 @@ class ControlPlaneServer:
                             raise ValueError(f"release signature verification failed: {exc}") from exc
                     elif server.require_signed_releases:
                         raise ValueError("signed release is required")
+                    required_approvals = (
+                        int(body.get("required_approvals", 1))
+                        if role == "admin"
+                        else server.required_approvals_default
+                    )
                     release = server.store.add_release(
                         version=version,
                         manifest=manifest,
                         download_url=download_url,
                         signature_verified=signature_verified,
                         remote_addr=self._remote(),
-                        actor_id=role,
+                        actor_id=actor_id,
                         state=("approved" if role == "admin" else "pending_approval"),
+                        required_approvals=required_approvals,
                     )
                     self._send_json(HTTPStatus.CREATED, {"release": release})
                     return
@@ -348,7 +369,7 @@ class ControlPlaneServer:
                         rings=[str(ring) for ring in rings],
                         percentage=percentage,
                         remote_addr=self._remote(),
-                        actor_id=role,
+                        actor_id=actor_id,
                     )
                     self._send_json(HTTPStatus.CREATED, {"rollout": rollout})
                     return

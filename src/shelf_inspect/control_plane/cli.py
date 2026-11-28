@@ -15,6 +15,22 @@ from .server import ControlPlaneServer
 from .store import ControlPlaneStore
 
 
+def _parse_named_identities(raw: str, role: str) -> dict[str, tuple[str, str]]:
+    identities: dict[str, tuple[str, str]] = {}
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if ":" not in item:
+            raise ValueError("named identities must use name:token format")
+        name, token = item.split(":", 1)
+        name, token = name.strip(), token.strip()
+        if not name or not token:
+            raise ValueError("named identities must use non-empty name:token values")
+        identities[token] = (role, name)
+    return identities
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="shelf-control-plane")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -26,6 +42,19 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--admin-token-env", default="SHELF_CONTROL_ADMIN_TOKEN")
     serve.add_argument("--operator-token-env", default="SHELF_CONTROL_OPERATOR_TOKEN")
     serve.add_argument("--viewer-token-env", default="SHELF_CONTROL_VIEWER_TOKEN")
+    serve.add_argument("--admin-identities-env", default="SHELF_CONTROL_ADMIN_IDENTITIES")
+    serve.add_argument(
+        "--operator-identities-env", default="SHELF_CONTROL_OPERATOR_IDENTITIES"
+    )
+    serve.add_argument(
+        "--viewer-identities-env", default="SHELF_CONTROL_VIEWER_IDENTITIES"
+    )
+    serve.add_argument(
+        "--required-approvals",
+        type=int,
+        default=None,
+        help="default approvals required for operator-submitted releases",
+    )
     serve.add_argument("--release-public-key-env", default="SHELF_CONTROL_RELEASE_PUBLIC_KEY")
     serve.add_argument("--require-signed-releases", action="store_true")
 
@@ -99,6 +128,31 @@ def main(argv: list[str] | None = None) -> int:
         public_key = os.environ.get(args.release_public_key_env) or None
         operator_token = os.environ.get(args.operator_token_env) or None
         viewer_token = os.environ.get(args.viewer_token_env) or None
+        try:
+            extra_identities: dict[str, tuple[str, str]] = {}
+            extra_identities.update(
+                _parse_named_identities(
+                    os.environ.get(args.admin_identities_env, ""), "admin"
+                )
+            )
+            extra_identities.update(
+                _parse_named_identities(
+                    os.environ.get(args.operator_identities_env, ""), "operator"
+                )
+            )
+            extra_identities.update(
+                _parse_named_identities(
+                    os.environ.get(args.viewer_identities_env, ""), "viewer"
+                )
+            )
+            required_approvals = args.required_approvals
+            if required_approvals is None:
+                required_approvals = int(
+                    os.environ.get("SHELF_CONTROL_REQUIRED_APPROVALS", "1")
+                )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         store = ControlPlaneStore(args.db)
         server = ControlPlaneServer(
             store=store,
@@ -109,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
             require_signed_releases=args.require_signed_releases,
             operator_token=operator_token,
             viewer_token=viewer_token,
+            extra_identities=extra_identities,
+            required_approvals_default=required_approvals,
         )
         try:
             server.start()

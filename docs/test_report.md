@@ -5,15 +5,17 @@
 
 ## 2026-11-28 Sprint 5 控制面与设备更新执行记录
 
-- 测试收集：`78 tests`
-- 全部测试覆盖通过：77 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`76 passed, 2 skipped`
+- 测试收集：`79 tests`
+- 全部测试覆盖通过：78 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`77 passed, 2 skipped`
 - 控制面：
   - 管理端只读看板
   - admin/operator/viewer 三角色 token
   - viewer 只读、operator 设备和 rollout 管理、release 发布仅 admin
   - operator 提交 release 进入 pending_approval
   - admin 审批/拒绝 release，审批前 rollout 被阻断
+  - 命名 admin 身份、双人审批和同一审批人重复审批去重
+  - 双人审批容器 smoke：operator 提交、alice 审批、bob 审批、rollout 创建
   - 控制面 schema v2 → v3 迁移，旧 release 自动视为 approved
   - 管理端注册设备并发放一次性 device token
   - token 哈希落库，不保存明文
@@ -68,7 +70,7 @@
     `config_reload.last_success_at_ms` 发生变化，`last_error=null`
 - 内置看板：`GET /` 返回离线 HTML，API 鉴权页面和自动刷新脚本纳入服务端
 - Docker 最终镜像：`/healthz`、`/readyz`、`/` 看板均通过；schema v2、队列和热加载状态可见
-- 签名离线包：`159 MiB`，`SHA256SUMS` 和 Ed25519 manifest 均校验通过
+- 签名离线包：`160 MiB`，`SHA256SUMS` 和 Ed25519 manifest 均校验通过
 
 ## 2026-11-28 Sprint 2 自动化执行记录
 
