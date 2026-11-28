@@ -9,13 +9,14 @@ IMAGE="rt-fde-shelf-inspect:$VERSION"
 docker image inspect "$IMAGE" >/dev/null
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/shelf-package.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/images" "$WORK/config" "$WORK/docker" "$WORK/docs" "$WORK/scripts" "$WORK/weights"
+mkdir -p "$WORK/images" "$WORK/config" "$WORK/docker" "$WORK/docs" "$WORK/deploy" "$WORK/scripts" "$WORK/weights"
 docker save "$IMAGE" -o "$WORK/images/rt-fde-shelf-inspect-$VERSION.tar"
 cp -a "$ROOT/weights/." "$WORK/weights/"
 printf 'SHELF_IMAGE_TAG=%s\n' "$VERSION" >"$WORK/release.env"
 cp -a "$ROOT/config/." "$WORK/config/"
 cp -a "$ROOT/docker/." "$WORK/docker/"
 cp -a "$ROOT/docs/." "$WORK/docs/"
+cp -a "$ROOT/deploy/." "$WORK/deploy/"
 cp -a \
   "$ROOT/scripts/preflight.sh" \
   "$ROOT/scripts/install_offline.sh" \

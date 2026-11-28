@@ -50,7 +50,7 @@ elif [ -f "$WORK/manifest.json" ]; then
 fi
 
 mkdir -p "$INSTALL_DIR"
-for item in config docker docs scripts weights; do
+for item in config docker docs deploy scripts weights; do
   if [ -d "$WORK/$item" ]; then
     if [ "$item" = "config" ] && [ -d "$INSTALL_DIR/config" ]; then
       # Preserve a live site configuration. Review and merge the packaged
