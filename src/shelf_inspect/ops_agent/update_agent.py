@@ -116,6 +116,7 @@ class DeviceUpdateAgent:
     ) -> None:
         self.root = Path(state_dir).resolve()
         self.releases_dir = self.root / "releases"
+        self.downloads_dir = self.root / "downloads"
         self.current_link = self.root / "current"
         self.public_key_path = Path(public_key_path).resolve()
         self.max_download_bytes = max_download_bytes
@@ -124,28 +125,64 @@ class DeviceUpdateAgent:
         self.hook_timeout_sec = hook_timeout_sec
         self.manager = ReleaseManager(self.root / "ops")
         self.releases_dir.mkdir(parents=True, exist_ok=True)
+        self.downloads_dir.mkdir(parents=True, exist_ok=True)
 
-    def _download(self, url: str, destination: Path) -> None:
-        headers = {}
+    def _download(self, url: str, destination: Path, retry_without_range: bool = True) -> None:
+        part = Path(str(destination) + ".part")
+        existing = part.stat().st_size if part.is_file() else 0
+        if existing > self.max_download_bytes:
+            part.unlink(missing_ok=True)
+            raise UpdateAgentError("partial release download exceeds configured limit")
+        headers: dict[str, str] = {}
         if self.download_token:
             headers["Authorization"] = f"Bearer {self.download_token}"
+        if existing:
+            headers["Range"] = f"bytes={existing}-"
         request = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_sec) as response:
-                total = 0
-                with destination.open("wb") as handle:
-                    while True:
-                        chunk = response.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > self.max_download_bytes:
-                            raise UpdateAgentError("release download exceeds configured limit")
-                        handle.write(chunk)
+            response = urllib.request.urlopen(request, timeout=self.timeout_sec)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and existing and retry_without_range:
+                part.unlink(missing_ok=True)
+                return self._download(url, destination, retry_without_range=False)
+            raise UpdateAgentError(f"release download failed: HTTP {exc.code}") from exc
+        except Exception as exc:
+            raise UpdateAgentError(f"release download failed: {exc}") from exc
+
+        try:
+            status = int(getattr(response, "status", 200))
+            append = status == 206 and existing > 0
+            if append:
+                content_range = response.headers.get("Content-Range", "")
+                try:
+                    start = int(content_range.split()[1].split("-", 1)[0])
+                except (IndexError, ValueError) as exc:
+                    part.unlink(missing_ok=True)
+                    raise UpdateAgentError("invalid Content-Range from release server") from exc
+                if start != existing:
+                    part.unlink(missing_ok=True)
+                    raise UpdateAgentError("release server resumed at an unexpected offset")
+            else:
+                existing = 0
+            total = existing
+            with response, part.open("ab" if append else "wb") as handle:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > self.max_download_bytes:
+                        handle.close()
+                        part.unlink(missing_ok=True)
+                        raise UpdateAgentError("release download exceeds configured limit")
+                    handle.write(chunk)
+            os.replace(part, destination)
         except UpdateAgentError:
             raise
         except Exception as exc:
-            raise UpdateAgentError(f"release download failed: {exc}") from exc
+            raise UpdateAgentError(f"release download interrupted: {exc}") from exc
+        finally:
+            response.close()
 
     def stage(self, update: dict[str, Any]) -> Path:
         version = str(update.get("release_version") or "")
@@ -164,9 +201,11 @@ class DeviceUpdateAgent:
             raise UpdateAgentError(f"release is already staged: {version}")
 
         staging = self.releases_dir / f".staging-{uuid.uuid4().hex}"
-        archive = staging.with_suffix(".tar.gz")
+        archive = self.downloads_dir / f"{safe_version}.tar.gz"
+        download_complete = False
         try:
             self._download(download_url, archive)
+            download_complete = True
             _safe_extract(
                 archive,
                 staging,
@@ -192,7 +231,9 @@ class DeviceUpdateAgent:
         except ReleaseVerificationError as exc:
             raise UpdateAgentError(f"release verification failed: {exc}") from exc
         finally:
-            archive.unlink(missing_ok=True)
+            if download_complete:
+                archive.unlink(missing_ok=True)
+                Path(str(archive) + ".part").unlink(missing_ok=True)
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
 

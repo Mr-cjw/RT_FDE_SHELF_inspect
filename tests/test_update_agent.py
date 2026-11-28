@@ -182,3 +182,62 @@ def test_update_agent_rejects_non_http_download_url(tmp_path: Path) -> None:
                 "manifest": {"version": "1.0.0"},
             }
         )
+
+
+class RangeHandler(SimpleHTTPRequestHandler):
+    range_headers: list[str] = []
+    payload = b""
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        return None
+
+    def do_GET(self) -> None:  # noqa: N802
+        range_header = self.headers.get("Range", "")
+        self.range_headers.append(range_header)
+        start = 0
+        if range_header.startswith("bytes="):
+            start = int(range_header.removeprefix("bytes=").split("-", 1)[0])
+        body = self.payload[start:]
+        self.send_response(206 if start else 200)
+        self.send_header("Content-Length", str(len(body)))
+        if start:
+            self.send_header(
+                "Content-Range",
+                f"bytes {start}-{len(self.payload) - 1}/{len(self.payload)}",
+            )
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_update_agent_resumes_partial_download(tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
+    private_key, public_key = _keys(tmp_path)
+    serving = tmp_path / "serving"
+    manifest, archive_name = _release_tar(tmp_path, "3.0.0", private_key, serving)
+    archive_bytes = (serving / archive_name).read_bytes()
+    RangeHandler.payload = archive_bytes
+    RangeHandler.range_headers = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    try:
+        agent = DeviceUpdateAgent(tmp_path / "updates", public_key, timeout_sec=5)
+        part = agent.downloads_dir / "3.0.0.tar.gz.part"
+        split = len(archive_bytes) // 2
+        part.write_bytes(archive_bytes[:split])
+        outcome = agent.apply(
+            {
+                "release_version": "3.0.0",
+                "download_url": f"http://{host}:{port}/{archive_name}",
+                "manifest": manifest,
+            },
+            healthcheck_command=["/bin/true"],
+        )
+        assert outcome.version == "3.0.0"
+        assert RangeHandler.range_headers == [f"bytes={split}-"]
+        assert not part.exists()
+        assert not (agent.downloads_dir / "3.0.0.tar.gz").exists()
+    finally:
+        server.shutdown()
+        server.server_close()

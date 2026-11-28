@@ -18,7 +18,7 @@
 
 尚未实现：
 
-- release bundle 上传、分块下载和断点续传；
+- release bundle 上传、并行分块下载；单流 HTTP Range 断点续传已实现；
 - 常驻更新 agent、定时轮询、灰度百分比和排期；
 - 容器镜像加载/Compose 重启的通用编排；
 - 多副本、HA、数据库备份中心；
@@ -154,7 +154,7 @@ shelf-control-plane update-once \
 
 ```text
 check-update
-  → 下载 release tar.gz
+  → 下载 release tar.gz（支持单流 HTTP Range 断点续传）
   → 检查下载/解包大小
   → 拒绝绝对路径、..、符号链接和设备文件
   → 校验 manifest Ed25519 签名和所有文件 SHA256
