@@ -6,10 +6,19 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
@@ -17,26 +26,70 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
       - name: Install
         run: pip install -e '.[dev]'
-      - name: Compile
-        run: python -m compileall -q src tests scripts/export_yolo_onnx.py
-      - name: Test
-        run: pytest -q
-      - name: Lint
-        run: ruff check src tests scripts/export_yolo_onnx.py
-      - name: Demo
-        run: python -m shelf_inspect demo
+      - name: Static checks
+        run: |
+          python -m compileall -q src tests scripts/*.py
+          ruff check src tests scripts/*.py
+          bash -n scripts/*.sh
+      - name: Unit and runtime tests
+        run: pytest -q -ra
+      - name: ONNX Runtime contract
+        run: pytest -q tests/contract/test_onnx_backend.py
+      - name: Config and demo smoke
+        run: |
+          python -m shelf_inspect check --config config
+          python -m shelf_inspect demo --config config >/dev/null
+
+  mqtt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -e '.[dev]'
+      - name: Start Mosquitto
+        run: |
+          docker run -d --name shelf-mqtt-ci -p 1883:1883 \
+            -v "$PWD/docker/mosquitto-test.conf:/mosquitto/config/mosquitto.conf:ro" \
+            eclipse-mosquitto:2
+          for i in $(seq 1 30); do
+            if docker exec shelf-mqtt-ci mosquitto_sub \
+              -h 127.0.0.1 -t '$SYS/broker/uptime' -C 1 -W 1 >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs shelf-mqtt-ci
+          exit 1
+      - name: Broker integration
+        env:
+          SHELF_MQTT_TEST_HOST: 127.0.0.1
+          SHELF_MQTT_TEST_PORT: "1883"
+        run: |
+          pytest -q tests/integration/test_mqtt_broker.py
+          ./scripts/mqtt_tls_smoke.sh
+      - name: Cleanup
+        if: always()
+        run: docker rm -f shelf-mqtt-ci || true
 
   container:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [test, mqtt]
     steps:
       - uses: actions/checkout@v4
       - name: Validate Compose
         run: docker compose --env-file .env.example -f docker/docker-compose.yml config --quiet
       - name: Build image
         run: docker build -f docker/Dockerfile -t rt-fde-shelf-inspect:ci .
-      - name: Smoke test
+      - name: Container smoke
         run: |
           docker run -d --name shelf-ci \
             --read-only \
@@ -45,44 +98,55 @@ jobs:
             --security-opt no-new-privileges:true \
             --cap-drop ALL \
             rt-fde-shelf-inspect:ci
-          for i in $(seq 1 20); do
+          for i in $(seq 1 30); do
             if docker exec shelf-ci python -c \
-              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"; then
+              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"; then
               break
             fi
             sleep 1
           done
           docker exec shelf-ci python -c \
-            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"
+            "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2); assert b'\\\"ready\\\": true' in r.read()"
           docker exec shelf-ci python -c \
             "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8080/', timeout=2); assert b'Shelf Inspection' in r.read()"
+          docker exec shelf-ci shelf-inspect check --config /app/config
+      - name: Generate ephemeral release key
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          openssl genpkey -algorithm ED25519 -out "$RUNNER_TEMP/release-private.pem"
+          openssl pkey -in "$RUNNER_TEMP/release-private.pem" \
+            -pubout -out "$RUNNER_TEMP/release-public.pem"
+      - name: Build signed offline package
+        env:
+          SHELF_RELEASE_PRIVATE_KEY: ${{ runner.temp }}/release-private.pem
+        run: |
+          VERSION="0.1.0-ci.${GITHUB_RUN_NUMBER}"
+          ./scripts/package_offline.sh "$VERSION" "$RUNNER_TEMP/dist"
+          echo "SHELF_CI_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Verify offline package
+        run: |
+          PACKAGE="$RUNNER_TEMP/dist/rt-fde-shelf-inspect-${SHELF_CI_VERSION}-offline.tar.gz"
+          VERIFY_DIR="$RUNNER_TEMP/package-verify"
+          mkdir -p "$VERIFY_DIR"
+          tar -xzf "$PACKAGE" -C "$VERIFY_DIR"
+          (cd "$VERIFY_DIR" && sha256sum -c SHA256SUMS)
+          docker run --rm --network none \
+            --user "$(id -u):$(id -g)" \
+            -v "$VERIFY_DIR:/release:ro" \
+            -v "$RUNNER_TEMP/release-public.pem:/release-public.pem:ro" \
+            "rt-fde-shelf-inspect:${SHELF_CI_VERSION}" \
+            shelf-inspect release verify \
+              --bundle-dir /release \
+              --manifest /release/manifest.json \
+              --public-key /release-public.pem
+      - name: Upload offline package
+        uses: actions/upload-artifact@v4
+        with:
+          name: rt-fde-shelf-inspect-offline-${{ github.run_number }}
+          path: ${{ runner.temp }}/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Cleanup
         if: always()
         run: docker rm -f shelf-ci || true
-
-  mqtt:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install
-        run: pip install -e '.[dev]'
-      - name: Start Mosquitto
-        run: |
-          docker run -d --name shelf-mqtt-ci -p 1883:1883 \
-            -v "$PWD/docker/mosquitto-test.conf:/mosquitto/config/mosquitto.conf:ro" \
-            eclipse-mosquitto:2
-          sleep 3
-          docker logs shelf-mqtt-ci
-      - name: MQTT integration test
-        env:
-          SHELF_MQTT_TEST_HOST: 127.0.0.1
-          SHELF_MQTT_TEST_PORT: "1883"
-        run: pytest -q tests/integration/test_mqtt_broker.py
-      - name: MQTT TLS/mTLS smoke test
-        run: ./scripts/mqtt_tls_smoke.sh
-      - name: Cleanup
-        if: always()
-        run: docker rm -f shelf-mqtt-ci || true

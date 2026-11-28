@@ -1,5 +1,7 @@
 # RT_FDE_SHELF_inspect
 
+![CI](https://github.com/Mr-cjw/RT_FDE_SHELF_inspect/actions/workflows/ci.yml/badge.svg)
+
 面向便利店/生鲜门店试点的边缘货架巡检 **FDE 交付套件**。项目重点不是堆叠模型指标，而是把检测主链路、硬件抽象、离线事件队列、配置校验、可观测性和升级回滚边界做成可演进的工程底座。
 
 > 当前版本是 **可运行的 MVP / 试点演示版**，不是已经完成三硬件量产验证的交付系统。能力状态见下方矩阵；未实测的指标不会写成已达标。
