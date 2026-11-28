@@ -17,7 +17,7 @@
   - 命名 admin 身份、双人审批和同一审批人重复审批去重
   - 审批组隔离、审批截止时间、提交人撤回和过期状态
   - 双人审批容器 smoke：operator 提交、alice 审批、bob 审批、rollout 创建
-  - 控制面 schema v2 → v3 迁移，旧 release 自动视为 approved
+  - 控制面 schema v2 → v5 增量迁移，旧 release 自动视为 approved
   - 管理端注册设备并发放一次性 device token
   - token 哈希落库，不保存明文
   - 重复注册轮换 token，旧 token 立即失效
