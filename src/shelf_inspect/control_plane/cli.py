@@ -87,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--container-health-url", default="http://127.0.0.1:8080/readyz")
     update.add_argument("--download-token-env", default="")
     update.add_argument("--max-download-bytes", type=int, default=512 * 1024 * 1024)
+    update.add_argument("--download-concurrency", type=int, default=4)
+    update.add_argument(
+        "--min-parallel-download-bytes", type=int, default=8 * 1024 * 1024
+    )
+    update.add_argument("--bandwidth-limit-bps", type=int, default=0)
     update.add_argument("--hook-timeout-sec", type=float, default=120.0)
 
     agent = sub.add_parser("agent", help="run periodic update checks and apply releases")
@@ -101,6 +106,11 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--container-health-url", default="http://127.0.0.1:8080/readyz")
     agent.add_argument("--download-token-env", default="")
     agent.add_argument("--max-download-bytes", type=int, default=512 * 1024 * 1024)
+    agent.add_argument("--download-concurrency", type=int, default=4)
+    agent.add_argument(
+        "--min-parallel-download-bytes", type=int, default=8 * 1024 * 1024
+    )
+    agent.add_argument("--bandwidth-limit-bps", type=int, default=0)
     agent.add_argument("--hook-timeout-sec", type=float, default=120.0)
     agent.add_argument("--interval-sec", type=float, default=60.0)
     agent.add_argument("--jitter-sec", type=float, default=5.0)
@@ -272,6 +282,9 @@ def main(argv: list[str] | None = None) -> int:
                 max_download_bytes=args.max_download_bytes,
                 download_token=download_token,
                 hook_timeout_sec=args.hook_timeout_sec,
+                download_concurrency=args.download_concurrency,
+                min_parallel_download_bytes=args.min_parallel_download_bytes,
+                bandwidth_limit_bytes_per_sec=args.bandwidth_limit_bps or None,
             )
             healthcheck_command: str | list[str] = args.healthcheck_command
             rollback_command: str | list[str] | None = args.rollback_command or None
@@ -356,6 +369,9 @@ def main(argv: list[str] | None = None) -> int:
             max_download_bytes=args.max_download_bytes,
             download_token=download_token,
             hook_timeout_sec=args.hook_timeout_sec,
+            download_concurrency=args.download_concurrency,
+            min_parallel_download_bytes=args.min_parallel_download_bytes,
+            bandwidth_limit_bytes_per_sec=args.bandwidth_limit_bps or None,
         )
         healthcheck_command: str | list[str] = args.healthcheck_command
         rollback_command: str | list[str] | None = args.rollback_command or None

@@ -258,7 +258,7 @@ shelf-control-plane update-once \
 
 ```text
 check-update
-  → 下载 release tar.gz（支持单流 HTTP Range 断点续传）
+  → 下载 release tar.gz（支持多段 Range、断点续传和带宽限速）
   → 检查下载/解包大小
   → 拒绝绝对路径、..、符号链接和设备文件
   → 校验 manifest Ed25519 签名和所有文件 SHA256
@@ -274,6 +274,16 @@ check-update
 - `SHELF_RELEASE_DIR`
 - `SHELF_RELEASE_VERSION`
 - `SHELF_CURRENT_LINK`
+
+下载参数：
+
+```bash
+--download-concurrency 4
+--min-parallel-download-bytes 8388608
+--bandwidth-limit-bps 1048576
+```
+
+服务端不支持 Range 时会自动降级为单流下载。`--bandwidth-limit-bps 0` 表示不限速。
 
 当前 agent 负责版本文件目录和 `current` 链接。传入 `--container-install-dir`
 后会调用内置容器 hook 完成 Docker 镜像加载、Compose 重启、健康检查和回滚；

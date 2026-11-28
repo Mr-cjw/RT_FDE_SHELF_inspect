@@ -7,7 +7,6 @@ import shlex
 import shutil
 import subprocess
 import tarfile
-import urllib.request
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .downloader import DownloadError, download_with_resume
 from .release import (
     ReleaseManager,
     ReleaseVerificationError,
@@ -113,6 +113,9 @@ class DeviceUpdateAgent:
         timeout_sec: float = 30.0,
         download_token: str | None = None,
         hook_timeout_sec: float = 120.0,
+        download_concurrency: int = 4,
+        min_parallel_download_bytes: int = 8 * 1024 * 1024,
+        bandwidth_limit_bytes_per_sec: int | None = None,
     ) -> None:
         self.root = Path(state_dir).resolve()
         self.releases_dir = self.root / "releases"
@@ -123,66 +126,30 @@ class DeviceUpdateAgent:
         self.timeout_sec = timeout_sec
         self.download_token = download_token
         self.hook_timeout_sec = hook_timeout_sec
+        self.download_concurrency = download_concurrency
+        self.min_parallel_download_bytes = min_parallel_download_bytes
+        self.bandwidth_limit_bytes_per_sec = bandwidth_limit_bytes_per_sec
         self.manager = ReleaseManager(self.root / "ops")
         self.releases_dir.mkdir(parents=True, exist_ok=True)
         self.downloads_dir.mkdir(parents=True, exist_ok=True)
 
-    def _download(self, url: str, destination: Path, retry_without_range: bool = True) -> None:
-        part = Path(str(destination) + ".part")
-        existing = part.stat().st_size if part.is_file() else 0
-        if existing > self.max_download_bytes:
-            part.unlink(missing_ok=True)
-            raise UpdateAgentError("partial release download exceeds configured limit")
+    def _download(self, url: str, destination: Path) -> None:
         headers: dict[str, str] = {}
         if self.download_token:
             headers["Authorization"] = f"Bearer {self.download_token}"
-        if existing:
-            headers["Range"] = f"bytes={existing}-"
-        request = urllib.request.Request(url, headers=headers)
         try:
-            response = urllib.request.urlopen(request, timeout=self.timeout_sec)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 416 and existing and retry_without_range:
-                part.unlink(missing_ok=True)
-                return self._download(url, destination, retry_without_range=False)
-            raise UpdateAgentError(f"release download failed: HTTP {exc.code}") from exc
-        except Exception as exc:
-            raise UpdateAgentError(f"release download failed: {exc}") from exc
-
-        try:
-            status = int(getattr(response, "status", 200))
-            append = status == 206 and existing > 0
-            if append:
-                content_range = response.headers.get("Content-Range", "")
-                try:
-                    start = int(content_range.split()[1].split("-", 1)[0])
-                except (IndexError, ValueError) as exc:
-                    part.unlink(missing_ok=True)
-                    raise UpdateAgentError("invalid Content-Range from release server") from exc
-                if start != existing:
-                    part.unlink(missing_ok=True)
-                    raise UpdateAgentError("release server resumed at an unexpected offset")
-            else:
-                existing = 0
-            total = existing
-            with response, part.open("ab" if append else "wb") as handle:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > self.max_download_bytes:
-                        handle.close()
-                        part.unlink(missing_ok=True)
-                        raise UpdateAgentError("release download exceeds configured limit")
-                    handle.write(chunk)
-            os.replace(part, destination)
-        except UpdateAgentError:
-            raise
-        except Exception as exc:
-            raise UpdateAgentError(f"release download interrupted: {exc}") from exc
-        finally:
-            response.close()
+            download_with_resume(
+                url=url,
+                destination=destination,
+                headers=headers,
+                max_bytes=self.max_download_bytes,
+                timeout_sec=self.timeout_sec,
+                concurrency=self.download_concurrency,
+                min_parallel_bytes=self.min_parallel_download_bytes,
+                bandwidth_limit_bytes_per_sec=self.bandwidth_limit_bytes_per_sec,
+            )
+        except DownloadError as exc:
+            raise UpdateAgentError(str(exc)) from exc
 
     def stage(self, update: dict[str, Any]) -> Path:
         version = str(update.get("release_version") or "")

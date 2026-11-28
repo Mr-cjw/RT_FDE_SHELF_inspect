@@ -5,9 +5,9 @@
 
 ## 2026-11-28 Sprint 5 控制面与设备更新执行记录
 
-- 测试收集：`87 tests`
-- 全部测试覆盖通过：86 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`85 passed, 2 skipped`
+- 测试收集：`89 tests`
+- 全部测试覆盖通过：88 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`87 passed, 2 skipped`
 - 控制面：
   - 管理端只读看板
   - admin/operator/viewer 三角色 token
@@ -45,7 +45,8 @@
   - 成功周期重置 backoff
   - 失败指数退避
   - 健康状态心跳和更新后版本回报
-  - 单流 HTTP Range 断点续传
+  - 单流和多段 HTTP Range 断点续传
+  - 并行分块下载、Range 降级和带宽限速
   - 控制面注册 → 签名发布 → 灰度 → 设备下载 → 切换 → 心跳的端到端测试
 - 灰度：
   - ring + stable hash 百分比分桶

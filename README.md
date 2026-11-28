@@ -32,7 +32,7 @@
 | 设备自动更新 MVP | 已实现并单测 | 控制面分配、签名包下载、安全解包、原子切换、健康钩子和失败回滚 |
 | 容器级更新 Hook | 已实现并单测 | Docker load、Compose recreate、ready 检查、env 备份和旧镜像回滚 |
 | 常驻 OTA 服务 | 已实现并可单测 | 周期轮询、抖动/退避、Range 断点续传、下载验签、自动更新和回滚 |
-| 并行分块下载 | 未实现 | 当前为单流 HTTP Range 续传 |
+| 并行分块下载 | 已实现并单测 | 支持多段 Range、分块断点续传和带宽限速，不支持 Range 时自动降级 |
 | 内置只读看板 | 已实现 | 浏览器访问 `/`，支持 token 输入、自动刷新、摄像头/资源/事件展示 |
 | Node-RED 看板 | 未实现 | 内置看板已覆盖最小运维视图，Node-RED 可作为后续扩展 |
 
@@ -235,7 +235,7 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前自动化测试共 87 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
+当前自动化测试共 89 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
 
 - 配置解析、profile 合并和 JSON Schema；
 - 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；

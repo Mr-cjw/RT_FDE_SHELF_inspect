@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import io
 import json
+import os
 import tarfile
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -241,3 +242,92 @@ def test_update_agent_resumes_partial_download(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+class ParallelRangeHandler(SimpleHTTPRequestHandler):
+    range_headers: list[str] = []
+    payload = b""
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        return None
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(self.payload)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+
+    def do_GET(self) -> None:  # noqa: N802
+        range_header = self.headers.get("Range", "")
+        self.range_headers.append(range_header)
+        if not range_header.startswith("bytes="):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(self.payload)))
+            self.end_headers()
+            self.wfile.write(self.payload)
+            return
+        start_text, end_text = range_header.removeprefix("bytes=").split("-", 1)
+        start = int(start_text)
+        end = int(end_text) if end_text else len(self.payload) - 1
+        body = self.payload[start : end + 1]
+        self.send_response(206)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Range", f"bytes {start}-{end}/{len(self.payload)}")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_update_agent_parallel_chunk_download(tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
+    private_key, public_key = _keys(tmp_path)
+    bundle = tmp_path / "bundle-4.0.0"
+    (bundle / "config").mkdir(parents=True)
+    (bundle / "weights").mkdir()
+    (bundle / "config" / "app.json").write_text("{}", encoding="utf-8")
+    (bundle / "weights" / "model.bin").write_bytes(os.urandom(3 * 1024 * 1024))
+    manifest_path = build_signed_manifest(bundle, "4.0.0", private_key)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    serving = tmp_path / "serving"
+    serving.mkdir()
+    archive_name = "release-4.0.0.tar.gz"
+    with tarfile.open(serving / archive_name, "w:gz") as archive:
+        for path in bundle.rglob("*"):
+            archive.add(path, arcname=path.relative_to(bundle))
+    ParallelRangeHandler.payload = (serving / archive_name).read_bytes()
+    ParallelRangeHandler.range_headers = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ParallelRangeHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    try:
+        agent = DeviceUpdateAgent(
+            tmp_path / "updates",
+            public_key,
+            timeout_sec=5,
+            download_concurrency=4,
+            min_parallel_download_bytes=1,
+        )
+        outcome = agent.apply(
+            {
+                "release_version": "4.0.0",
+                "download_url": f"http://{host}:{port}/{archive_name}",
+                "manifest": manifest,
+            },
+            healthcheck_command=["/bin/true"],
+        )
+        assert outcome.version == "4.0.0"
+        assert len(ParallelRangeHandler.range_headers) >= 2
+        assert not (agent.downloads_dir / "4.0.0.tar.gz.chunks").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_bandwidth_limiter_schedules_delays() -> None:
+    from shelf_inspect.ops_agent.downloader import BandwidthLimiter
+
+    delays: list[float] = []
+    limiter = BandwidthLimiter(1000, clock=lambda: 0.0, sleeper=delays.append)
+    limiter.consume(500)
+    limiter.consume(500)
+    assert delays == [0.5, 1.0]
