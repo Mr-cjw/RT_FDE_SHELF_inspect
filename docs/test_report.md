@@ -5,9 +5,9 @@
 
 ## 2026-11-28 Sprint 5 控制面与设备更新执行记录
 
-- 测试收集：`79 tests`
-- 全部测试覆盖通过：78 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`77 passed, 2 skipped`
+- 测试收集：`83 tests`
+- 全部测试覆盖通过：82 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`81 passed, 2 skipped`
 - 控制面：
   - 管理端只读看板
   - admin/operator/viewer 三角色 token
@@ -15,6 +15,7 @@
   - operator 提交 release 进入 pending_approval
   - admin 审批/拒绝 release，审批前 rollout 被阻断
   - 命名 admin 身份、双人审批和同一审批人重复审批去重
+  - 审批组隔离、审批截止时间、提交人撤回和过期状态
   - 双人审批容器 smoke：operator 提交、alice 审批、bob 审批、rollout 创建
   - 控制面 schema v2 → v3 迁移，旧 release 自动视为 approved
   - 管理端注册设备并发放一次性 device token

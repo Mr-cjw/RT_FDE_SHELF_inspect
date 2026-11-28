@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import json
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -39,8 +40,10 @@ class ControlPlaneServer:
         require_signed_releases: bool = False,
         operator_token: str | None = None,
         viewer_token: str | None = None,
-        extra_identities: dict[str, tuple[str, str]] | None = None,
+        extra_identities: dict[str, tuple[str, str] | tuple[str, str, str | None]] | None = None,
         required_approvals_default: int = 1,
+        approval_group_default: str | None = None,
+        approval_timeout_sec: int = 86400,
     ) -> None:
         if not admin_token:
             raise ValueError("admin_token is required")
@@ -52,13 +55,20 @@ class ControlPlaneServer:
         self.admin_token = admin_token
         self.operator_token = operator_token
         self.viewer_token = viewer_token
-        self.extra_identities = dict(extra_identities or {})
-        if not 1 <= required_approvals_default <= 10:
-            raise ValueError("required_approvals_default must be between 1 and 10")
-        for token, (role, actor_id) in self.extra_identities.items():
+        self.extra_identities: dict[str, tuple[str, str, str | None]] = {}
+        for token, raw_identity in (extra_identities or {}).items():
+            role, actor_id = raw_identity[0], raw_identity[1]
+            group = raw_identity[2] if len(raw_identity) == 3 else None
             if not token or role not in {"admin", "operator", "viewer"} or not actor_id:
                 raise ValueError("invalid named identity")
+            self.extra_identities[token] = (role, actor_id, group)
+        if not 1 <= required_approvals_default <= 10:
+            raise ValueError("required_approvals_default must be between 1 and 10")
+        if approval_timeout_sec <= 0:
+            raise ValueError("approval_timeout_sec must be positive")
         self.required_approvals_default = required_approvals_default
+        self.approval_group_default = approval_group_default or None
+        self.approval_timeout_sec = approval_timeout_sec
         self.release_public_key = release_public_key
         self.require_signed_releases = require_signed_releases
         self._httpd: ThreadingHTTPServer | None = None
@@ -111,16 +121,24 @@ class ControlPlaneServer:
                 if not token:
                     return None
                 if hmac.compare_digest(token, server.admin_token):
-                    return {"role": "admin", "actor_id": "admin"}
+                    return {
+                        "role": "admin",
+                        "actor_id": "admin",
+                        "group": server.approval_group_default or "",
+                    }
                 if server.operator_token and hmac.compare_digest(token, server.operator_token):
-                    return {"role": "operator", "actor_id": "operator"}
+                    return {
+                        "role": "operator",
+                        "actor_id": "operator",
+                        "group": server.approval_group_default or "",
+                    }
                 if server.viewer_token and hmac.compare_digest(token, server.viewer_token):
-                    return {"role": "viewer", "actor_id": "viewer"}
+                    return {"role": "viewer", "actor_id": "viewer", "group": ""}
                 identity = server.extra_identities.get(token)
                 if identity is None:
                     return None
-                role, actor_id = identity
-                return {"role": role, "actor_id": actor_id}
+                role, actor_id, group = identity
+                return {"role": role, "actor_id": actor_id, "group": group or ""}
 
             def _authorized_device(self) -> dict[str, Any] | None:
                 token = self._bearer_token()
@@ -178,6 +196,8 @@ class ControlPlaneServer:
                         )
                         return
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                except PermissionError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 except Exception:
@@ -224,6 +244,8 @@ class ControlPlaneServer:
                         HTTPStatus.BAD_REQUEST,
                         {"error": f"missing field: {exc.args[0]}"},
                     )
+                except PermissionError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 except Exception:
@@ -259,6 +281,20 @@ class ControlPlaneServer:
                 if role not in {"admin", "operator"}:
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": "operator_role_required"})
                     return
+                if path.startswith("/api/v1/admin/releases/") and path.endswith("/withdraw"):
+                    version = path.removeprefix("/api/v1/admin/releases/").removesuffix(
+                        "/withdraw"
+                    )
+                    if not version:
+                        raise ValueError("release version is required")
+                    release = server.store.withdraw_release(
+                        version,
+                        actor_id=actor_id,
+                        allow_any=role == "admin",
+                        remote_addr=self._remote(),
+                    )
+                    self._send_json(HTTPStatus.OK, {"release": release})
+                    return
                 if path.startswith("/api/v1/admin/releases/") and (
                     path.endswith("/approve") or path.endswith("/reject")
                 ):
@@ -272,12 +308,25 @@ class ControlPlaneServer:
                     )
                     if not version:
                         raise ValueError("release version is required")
+                    release_info = server.store.get_release(version)
+                    if release_info is None:
+                        raise ValueError(f"unknown release: {version}")
+                    if (
+                        release_info["approval_group"]
+                        and identity["group"] != release_info["approval_group"]
+                    ):
+                        self._send_json(
+                            HTTPStatus.FORBIDDEN,
+                            {"error": "approval_group_mismatch"},
+                        )
+                        return
                     body = self._read_json()
                     note = body.get("note")
                     if action == "approve":
                         release = server.store.approve_release(
                             version,
                             actor_id=actor_id,
+                            actor_group=identity["group"],
                             note=str(note) if note is not None else None,
                             remote_addr=self._remote(),
                         )
@@ -285,6 +334,7 @@ class ControlPlaneServer:
                         release = server.store.reject_release(
                             version,
                             actor_id=actor_id,
+                            actor_group=identity["group"],
                             note=str(note) if note is not None else None,
                             remote_addr=self._remote(),
                         )
@@ -346,6 +396,15 @@ class ControlPlaneServer:
                         if role == "admin"
                         else server.required_approvals_default
                     )
+                    approval_group = (
+                        str(body.get("approval_group") or server.approval_group_default or "")
+                        or None
+                    )
+                    approval_deadline_ms = (
+                        int(time.time() * 1000) + server.approval_timeout_sec * 1000
+                        if role != "admin"
+                        else None
+                    )
                     release = server.store.add_release(
                         version=version,
                         manifest=manifest,
@@ -355,6 +414,8 @@ class ControlPlaneServer:
                         actor_id=actor_id,
                         state=("approved" if role == "admin" else "pending_approval"),
                         required_approvals=required_approvals,
+                        approval_group=approval_group,
+                        approval_deadline_ms=approval_deadline_ms,
                     )
                     self._send_json(HTTPStatus.CREATED, {"release": release})
                     return

@@ -127,7 +127,7 @@ async function refresh() {
     }, '暂无设备');
     fillTable('releases', releases.items, item => {
       const tr = document.createElement('tr');
-      const releaseState = item.state === 'pending_approval' ? `pending ${(item.approvals || []).length}/${item.required_approvals}` : item.state;
+      const releaseState = (item.state === 'pending_approval' ? `pending ${(item.approvals || []).length}/${item.required_approvals}` : item.state) + (item.approval_group ? ` @${item.approval_group}` : '');
       tr.append(cell(item.version), cell(releaseState, item.state === 'approved' ? 'ok' : item.state === 'rejected' ? 'bad' : ''), cell(item.signature_verified ? 'verified' : 'unsigned', item.signature_verified ? 'ok' : 'bad'), cell(item.download_url), cell(time(item.published_at_ms)), cell(item.approved_by || '-'));
       return tr;
     }, '暂无版本');

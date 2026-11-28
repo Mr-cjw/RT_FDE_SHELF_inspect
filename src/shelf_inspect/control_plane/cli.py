@@ -15,19 +15,23 @@ from .server import ControlPlaneServer
 from .store import ControlPlaneStore
 
 
-def _parse_named_identities(raw: str, role: str) -> dict[str, tuple[str, str]]:
-    identities: dict[str, tuple[str, str]] = {}
+def _parse_named_identities(
+    raw: str,
+    role: str,
+) -> dict[str, tuple[str, str, str | None]]:
+    identities: dict[str, tuple[str, str, str | None]] = {}
     for item in raw.split(","):
         item = item.strip()
         if not item:
             continue
         if ":" not in item:
-            raise ValueError("named identities must use name:token format")
-        name, token = item.split(":", 1)
-        name, token = name.strip(), token.strip()
+            raise ValueError("named identities must use name[@group]:token format")
+        principal, token = item.split(":", 1)
+        name, _, group = principal.strip().partition("@")
+        name, group, token = name.strip(), group.strip(), token.strip()
         if not name or not token:
-            raise ValueError("named identities must use non-empty name:token values")
-        identities[token] = (role, name)
+            raise ValueError("named identities must use non-empty name[@group]:token values")
+        identities[token] = (role, name, group or None)
     return identities
 
 
@@ -55,6 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="default approvals required for operator-submitted releases",
     )
+    serve.add_argument(
+        "--approval-group-env", default="SHELF_CONTROL_APPROVAL_GROUP"
+    )
+    serve.add_argument("--approval-timeout-sec", type=int, default=None)
     serve.add_argument("--release-public-key-env", default="SHELF_CONTROL_RELEASE_PUBLIC_KEY")
     serve.add_argument("--require-signed-releases", action="store_true")
 
@@ -129,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         operator_token = os.environ.get(args.operator_token_env) or None
         viewer_token = os.environ.get(args.viewer_token_env) or None
         try:
-            extra_identities: dict[str, tuple[str, str]] = {}
+            extra_identities: dict[str, tuple[str, str, str | None]] = {}
             extra_identities.update(
                 _parse_named_identities(
                     os.environ.get(args.admin_identities_env, ""), "admin"
@@ -150,6 +158,12 @@ def main(argv: list[str] | None = None) -> int:
                 required_approvals = int(
                     os.environ.get("SHELF_CONTROL_REQUIRED_APPROVALS", "1")
                 )
+            approval_group = os.environ.get(args.approval_group_env) or None
+            approval_timeout_sec = args.approval_timeout_sec
+            if approval_timeout_sec is None:
+                approval_timeout_sec = int(
+                    os.environ.get("SHELF_CONTROL_APPROVAL_TIMEOUT_SEC", "86400")
+                )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
@@ -165,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
             viewer_token=viewer_token,
             extra_identities=extra_identities,
             required_approvals_default=required_approvals,
+            approval_group_default=approval_group,
+            approval_timeout_sec=approval_timeout_sec,
         )
         try:
             server.start()

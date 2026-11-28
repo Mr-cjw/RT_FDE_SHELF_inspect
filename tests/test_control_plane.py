@@ -386,7 +386,7 @@ def test_control_plane_schema_v2_release_is_migrated_to_approved(tmp_path: Path)
         version = store._connection.execute(
             "SELECT value FROM control_schema_meta WHERE key = 'schema_version'"
         ).fetchone()["value"]
-        assert version == "4"
+        assert version == "5"
         assert release["required_approvals"] == 1
         assert release["approvals"] == []
     finally:
@@ -466,3 +466,145 @@ def test_named_admin_dual_approval_requires_two_distinct_admins(tmp_path: Path) 
     finally:
         server.stop()
         store.close()
+
+
+def test_approval_group_restricts_admins(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    server = ControlPlaneServer(
+        store,
+        "127.0.0.1",
+        0,
+        "admin-secret",
+        extra_identities={
+            "alice-token": ("admin", "alice", "platform"),
+            "bob-token": ("admin", "bob", "platform"),
+            "charlie-token": ("admin", "charlie", "other"),
+            "operator-token": ("operator", "operator-a", "platform"),
+        },
+        required_approvals_default=2,
+        approval_group_default="platform",
+        approval_timeout_sec=3600,
+    )
+    try:
+        server.start()
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        status, submitted = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases",
+            "operator-token",
+            {
+                "version": "5.0.0",
+                "manifest": {"version": "5.0.0"},
+                "download_url": "https://example.invalid/5.0.0.tar.gz",
+            },
+        )
+        assert status == 201
+        assert submitted["release"]["approval_group"] == "platform"
+        assert submitted["release"]["approval_deadline_ms"]
+
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request(
+                "POST",
+                f"{base}/api/v1/admin/releases/5.0.0/approve",
+                "charlie-token",
+                {"note": "wrong group"},
+            )
+        assert exc.value.code == 403
+
+        status, first = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases/5.0.0/approve",
+            "alice-token",
+            {"note": "alice"},
+        )
+        assert status == 200
+        assert first["release"]["state"] == "pending_approval"
+        status, second = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases/5.0.0/approve",
+            "bob-token",
+            {"note": "bob"},
+        )
+        assert status == 200
+        assert second["release"]["state"] == "approved"
+        assert second["release"]["approvals"][0]["approver_group"] == "platform"
+    finally:
+        server.stop()
+        store.close()
+
+
+def test_submitter_can_withdraw_pending_release(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    server = ControlPlaneServer(
+        store,
+        "127.0.0.1",
+        0,
+        "admin-secret",
+        extra_identities={
+            "operator-a": ("operator", "operator-a", None),
+            "operator-b": ("operator", "operator-b", None),
+        },
+    )
+    try:
+        server.start()
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        _request(
+            "POST",
+            f"{base}/api/v1/admin/releases",
+            "operator-a",
+            {
+                "version": "6.0.0",
+                "manifest": {"version": "6.0.0"},
+                "download_url": "https://example.invalid/6.0.0.tar.gz",
+            },
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request(
+                "POST",
+                f"{base}/api/v1/admin/releases/6.0.0/withdraw",
+                "operator-b",
+                {},
+            )
+        assert exc.value.code == 403
+        status, withdrawn = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases/6.0.0/withdraw",
+            "operator-a",
+            {},
+        )
+        assert status == 200
+        assert withdrawn["release"]["state"] == "withdrawn"
+    finally:
+        server.stop()
+        store.close()
+
+
+def test_approval_deadline_expires_pending_release(tmp_path: Path) -> None:
+    import time
+
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    try:
+        store.add_release(
+            "7.0.0",
+            {"version": "7.0.0"},
+            "https://example.invalid/7.0.0.tar.gz",
+            False,
+            state="pending_approval",
+            required_approvals=1,
+            approval_deadline_ms=int(time.time() * 1000) - 1,
+        )
+        with pytest.raises(ValueError, match="deadline"):
+            store.approve_release("7.0.0", actor_id="admin-a")
+        assert store.get_release("7.0.0")["state"] == "expired"
+    finally:
+        store.close()
+
+
+def test_named_identity_parser_supports_approval_group() -> None:
+    from shelf_inspect.control_plane.cli import _parse_named_identities
+
+    identities = _parse_named_identities("alice@platform:token-a,bob:token-b", "admin")
+    assert identities["token-a"] == ("admin", "alice", "platform")
+    assert identities["token-b"] == ("admin", "bob", None)

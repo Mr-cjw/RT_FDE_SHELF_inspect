@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-CONTROL_SCHEMA_VERSION = 4
+CONTROL_SCHEMA_VERSION = 5
 
 
 def now_ms() -> int:
@@ -68,6 +68,8 @@ class ControlPlaneStore:
                     state TEXT NOT NULL DEFAULT 'approved',
                     submitted_by TEXT,
                     required_approvals INTEGER NOT NULL DEFAULT 1,
+                    approval_group TEXT,
+                    approval_deadline_ms INTEGER,
                     approved_at_ms INTEGER,
                     approved_by TEXT,
                     approval_note TEXT,
@@ -76,6 +78,7 @@ class ControlPlaneStore:
                 CREATE TABLE IF NOT EXISTS release_approvals (
                     release_version TEXT NOT NULL,
                     approver_id TEXT NOT NULL,
+                    approver_group TEXT,
                     note TEXT,
                     approved_at_ms INTEGER NOT NULL,
                     PRIMARY KEY(release_version, approver_id),
@@ -114,6 +117,8 @@ class ControlPlaneStore:
                 "state": "TEXT NOT NULL DEFAULT 'approved'",
                 "submitted_by": "TEXT",
                 "required_approvals": "INTEGER NOT NULL DEFAULT 1",
+                "approval_group": "TEXT",
+                "approval_deadline_ms": "INTEGER",
                 "approved_at_ms": "INTEGER",
                 "approved_by": "TEXT",
                 "approval_note": "TEXT",
@@ -123,6 +128,16 @@ class ControlPlaneStore:
                     self._connection.execute(
                         f"ALTER TABLE releases ADD COLUMN {column} {definition}"
                     )
+            approval_columns = {
+                str(row["name"])
+                for row in self._connection.execute(
+                    "PRAGMA table_info(release_approvals)"
+                ).fetchall()
+            }
+            if "approver_group" not in approval_columns:
+                self._connection.execute(
+                    "ALTER TABLE release_approvals ADD COLUMN approver_group TEXT"
+                )
             rollout_columns = {
                 str(row["name"])
                 for row in self._connection.execute("PRAGMA table_info(rollouts)").fetchall()
@@ -376,6 +391,8 @@ class ControlPlaneStore:
         state: str = "approved",
         approval_note: str | None = None,
         required_approvals: int = 1,
+        approval_group: str | None = None,
+        approval_deadline_ms: int | None = None,
     ) -> dict[str, Any]:
         if not version or not download_url:
             raise ValueError("version and download_url are required")
@@ -393,8 +410,9 @@ class ControlPlaneStore:
                 INSERT INTO releases(
                     version, manifest_json, download_url, signature_verified,
                     state, submitted_by, required_approvals,
+                    approval_group, approval_deadline_ms,
                     approved_at_ms, approved_by, approval_note, published_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(version) DO UPDATE SET
                     manifest_json = excluded.manifest_json,
                     download_url = excluded.download_url,
@@ -402,6 +420,8 @@ class ControlPlaneStore:
                     state = excluded.state,
                     submitted_by = excluded.submitted_by,
                     required_approvals = excluded.required_approvals,
+                    approval_group = excluded.approval_group,
+                    approval_deadline_ms = excluded.approval_deadline_ms,
                     approved_at_ms = excluded.approved_at_ms,
                     approved_by = excluded.approved_by,
                     approval_note = excluded.approval_note,
@@ -415,6 +435,8 @@ class ControlPlaneStore:
                     state,
                     actor_id,
                     required_approvals,
+                    approval_group,
+                    approval_deadline_ms,
                     timestamp if approved else None,
                     actor_id if approved else None,
                     approval_note,
@@ -450,6 +472,13 @@ class ControlPlaneStore:
             "state": row["state"],
             "submitted_by": row["submitted_by"],
             "required_approvals": int(row["required_approvals"]),
+            "approval_group": row["approval_group"],
+            "approval_deadline_ms": row["approval_deadline_ms"],
+            "approval_expired": bool(
+                row["state"] == "pending_approval"
+                and row["approval_deadline_ms"] is not None
+                and now_ms() > int(row["approval_deadline_ms"])
+            ),
             "approved_at_ms": row["approved_at_ms"],
             "approved_by": row["approved_by"],
             "approval_note": row["approval_note"],
@@ -480,25 +509,50 @@ class ControlPlaneStore:
         self,
         version: str,
         actor_id: str,
+        actor_group: str | None = None,
         note: str | None = None,
         remote_addr: str | None = None,
     ) -> dict[str, Any]:
         timestamp = now_ms()
         with self._lock, self._connection:
             row = self._connection.execute(
-                "SELECT state, required_approvals FROM releases WHERE version = ?", (version,)
+                """
+                SELECT state, required_approvals, approval_group, approval_deadline_ms
+                FROM releases WHERE version = ?
+                """,
+                (version,),
             ).fetchone()
             if row is None:
                 raise ValueError(f"unknown release: {version}")
             if row["state"] != "pending_approval":
                 raise ValueError(f"release is not pending approval: {version}")
+            if row["approval_group"] and actor_group != row["approval_group"]:
+                raise PermissionError(
+                    f"approver group {actor_group!r} is not allowed for release {version}"
+                )
+            if row["approval_deadline_ms"] is not None and timestamp > int(
+                row["approval_deadline_ms"]
+            ):
+                self._connection.execute(
+                    "UPDATE releases SET state = 'expired' WHERE version = ?", (version,)
+                )
+                self._insert_audit_locked(
+                    "admin",
+                    actor_id,
+                    "release_expired",
+                    "release",
+                    version,
+                    remote_addr,
+                    {"deadline_ms": row["approval_deadline_ms"]},
+                )
+                raise ValueError(f"release approval deadline expired: {version}")
             self._connection.execute(
                 """
                 INSERT OR IGNORE INTO release_approvals(
-                    release_version, approver_id, note, approved_at_ms
-                ) VALUES (?, ?, ?, ?)
+                    release_version, approver_id, approver_group, note, approved_at_ms
+                ) VALUES (?, ?, ?, ?, ?)
                 """,
-                (version, actor_id, note, timestamp),
+                (version, actor_id, actor_group, note, timestamp),
             )
             count = self._connection.execute(
                 "SELECT COUNT(*) AS n FROM release_approvals WHERE release_version = ?",
@@ -525,7 +579,12 @@ class ControlPlaneStore:
                 "release",
                 version,
                 remote_addr,
-                {"note": note, "approvals": int(count), "required": required},
+                {
+                    "note": note,
+                    "approvals": int(count),
+                    "required": required,
+                    "approver_group": actor_group,
+                },
             )
         return self.get_release(version) or {}
 
@@ -533,18 +592,22 @@ class ControlPlaneStore:
         self,
         version: str,
         actor_id: str,
+        actor_group: str | None = None,
         note: str | None = None,
         remote_addr: str | None = None,
     ) -> dict[str, Any]:
-        timestamp = now_ms()
         with self._lock, self._connection:
             row = self._connection.execute(
-                "SELECT state FROM releases WHERE version = ?", (version,)
+                "SELECT state, approval_group FROM releases WHERE version = ?", (version,)
             ).fetchone()
             if row is None:
                 raise ValueError(f"unknown release: {version}")
             if row["state"] != "pending_approval":
                 raise ValueError(f"release is not pending approval: {version}")
+            if row["approval_group"] and actor_group != row["approval_group"]:
+                raise PermissionError(
+                    f"approver group {actor_group!r} is not allowed for release {version}"
+                )
             self._connection.execute(
                 """
                 UPDATE releases
@@ -561,7 +624,38 @@ class ControlPlaneStore:
                 "release",
                 version,
                 remote_addr,
-                {"note": note, "at": timestamp},
+                {"note": note, "approver_group": actor_group},
+            )
+        return self.get_release(version) or {}
+
+    def withdraw_release(
+        self,
+        version: str,
+        actor_id: str,
+        allow_any: bool = False,
+        remote_addr: str | None = None,
+    ) -> dict[str, Any]:
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT state, submitted_by FROM releases WHERE version = ?", (version,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"unknown release: {version}")
+            if row["state"] != "pending_approval":
+                raise ValueError(f"release is not pending approval: {version}")
+            if not allow_any and row["submitted_by"] != actor_id:
+                raise PermissionError("only the submitter or an admin can withdraw this release")
+            self._connection.execute(
+                "UPDATE releases SET state = 'withdrawn' WHERE version = ?", (version,)
+            )
+            self._insert_audit_locked(
+                "admin",
+                actor_id,
+                "release_withdrawn",
+                "release",
+                version,
+                remote_addr,
+                {},
             )
         return self.get_release(version) or {}
 

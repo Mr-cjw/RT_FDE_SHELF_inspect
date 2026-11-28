@@ -53,8 +53,11 @@ rollout。admin 自己提交的 release 直接进入 `approved`，用于紧急�
 可以通过命名身份让两个不同 admin 分别审批：
 
 ```bash
-export SHELF_CONTROL_ADMIN_IDENTITIES="alice:token-a,bob:token-b"
+export SHELF_CONTROL_ADMIN_IDENTITIES="alice@platform:token-a,bob@platform:token-b"
+export SHELF_CONTROL_OPERATOR_IDENTITIES="ops-a@platform:token-ops"
 export SHELF_CONTROL_REQUIRED_APPROVALS=2
+export SHELF_CONTROL_APPROVAL_GROUP=platform
+export SHELF_CONTROL_APPROVAL_TIMEOUT_SEC=86400
 ```
 
 当 `required_approvals=2` 时：
@@ -65,8 +68,17 @@ export SHELF_CONTROL_REQUIRED_APPROVALS=2
 4. bob 审批后自动进入 `approved`；
 5. 此时才允许创建 rollout。
 
-命名身份也支持 operator/viewer，格式均为 `name:token`。正式 SSO、审批组和
-审批时效仍待后续。
+命名身份格式为 `name@group:token`，无组时也可写 `name:token`。审批时要求
+admin 的 group 与 release 的 `approval_group` 一致；超过
+`approval_deadline_ms` 的待审批 release 会转为 `expired`。
+
+待审批 release 的提交人可以撤回：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8090/api/v1/admin/releases/0.2.0/withdraw   -H "Authorization: Bearer $SHELF_CONTROL_OPERATOR_TOKEN"   -H "Content-Type: application/json" -d '{}'
+```
+
+正式 SSO、审批人组管理和审批通知仍待后续。
 
 ## 启动
 
