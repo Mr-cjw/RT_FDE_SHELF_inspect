@@ -135,5 +135,7 @@ check-update
 - `SHELF_RELEASE_VERSION`
 - `SHELF_CURRENT_LINK`
 
-当前 agent 负责版本文件目录和 `current` 链接。Docker 镜像加载、容器重启和
-真实业务健康检查需要由团队提供的 hook 脚本完成。
+当前 agent 负责版本文件目录和 `current` 链接。传入 `--container-install-dir`
+后会调用内置容器 hook 完成 Docker 镜像加载、Compose 重启、健康检查和回滚；
+详见 [容器级更新 Hook](container_update.md)。自定义启动方式仍可使用
+`--healthcheck-command` / `--rollback-command`。

@@ -28,6 +28,7 @@
 - [ ] 控制面仅通过 TLS/VPN 访问，admin token 不进入日志；
 - [ ] 设备注册、撤销、心跳、ring rollout 和审计可追溯；
 - [ ] 设备 update-once 完成下载、验签、切换、健康检查和回滚演练；
+- [ ] 容器 hook 完成 docker load、Compose 重建和旧镜像回滚演练；
 - [ ] 设备证书轮换和 CRL 已分发到 broker；
 - [ ] 目标硬件 smoke test 通过；
 - [ ] `/healthz`、`/readyz` 通过；

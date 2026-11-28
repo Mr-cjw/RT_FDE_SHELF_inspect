@@ -88,6 +88,8 @@ path.write_text(
     "\n".join(
         [
             f"SHELF_IMAGE_TAG={sys.argv[4]}",
+            "SHELF_CONFIG_DIR=../config",
+            "SHELF_WEIGHTS_DIR=../weights",
             f"SHELF_API_TOKEN={secrets.token_hex(32)}",
             f"SHELF_MQTT_USERNAME=shelf-{secrets.token_hex(4)}",
             f"SHELF_MQTT_PASSWORD={secrets.token_urlsafe(24)}",

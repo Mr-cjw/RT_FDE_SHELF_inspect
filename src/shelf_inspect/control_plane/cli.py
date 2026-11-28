@@ -37,8 +37,10 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--current-version", required=True)
     update.add_argument("--public-key-env", default="SHELF_RELEASE_PUBLIC_KEY")
     update.add_argument("--state-dir", default="./data/updates")
-    update.add_argument("--healthcheck-command", required=True)
+    update.add_argument("--healthcheck-command", default="")
     update.add_argument("--rollback-command", default="")
+    update.add_argument("--container-install-dir", default="")
+    update.add_argument("--container-health-url", default="http://127.0.0.1:8080/readyz")
     update.add_argument("--download-token-env", default="")
     update.add_argument("--max-download-bytes", type=int, default=512 * 1024 * 1024)
     update.add_argument("--hook-timeout-sec", type=float, default=120.0)
@@ -140,10 +142,43 @@ def main(argv: list[str] | None = None) -> int:
                 download_token=download_token,
                 hook_timeout_sec=args.hook_timeout_sec,
             )
+            healthcheck_command: str | list[str] = args.healthcheck_command
+            rollback_command: str | list[str] | None = args.rollback_command or None
+            if args.container_install_dir:
+                healthcheck_command = [
+                    sys.executable,
+                    "-m",
+                    "shelf_inspect.ops_agent.container_hook",
+                    "apply",
+                    "--install-dir",
+                    args.container_install_dir,
+                    "--health-url",
+                    args.container_health_url,
+                    "--timeout-sec",
+                    str(args.hook_timeout_sec),
+                ]
+                rollback_command = [
+                    sys.executable,
+                    "-m",
+                    "shelf_inspect.ops_agent.container_hook",
+                    "rollback",
+                    "--install-dir",
+                    args.container_install_dir,
+                    "--health-url",
+                    args.container_health_url,
+                    "--timeout-sec",
+                    str(args.hook_timeout_sec),
+                ]
+            if not healthcheck_command:
+                print(
+                    "error: --healthcheck-command or --container-install-dir is required",
+                    file=sys.stderr,
+                )
+                return 2
             outcome = agent.apply(
                 update,
-                healthcheck_command=args.healthcheck_command,
-                rollback_command=args.rollback_command or None,
+                healthcheck_command=healthcheck_command,
+                rollback_command=rollback_command,
             )
             client.heartbeat(outcome.version, {"update": "applied", "ready": True})
             print(

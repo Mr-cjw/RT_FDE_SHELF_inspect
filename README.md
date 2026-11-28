@@ -30,7 +30,8 @@
 | 中心控制面 MVP | 已实现并单测 | 设备注册/撤销、心跳、签名版本目录、ring 灰度和审计；自动下载/安装仍待实现 |
 | 设备证书生命周期 | 已实现并单测 | 本地 CA、客户端证书签发/轮换/撤销和 CRL |
 | 设备自动更新 MVP | 已实现并单测 | 控制面分配、签名包下载、安全解包、原子切换、健康钩子和失败回滚 |
-| 常驻 OTA 服务 | 未实现 | 当前为一次性 update-once；轮询、容器编排和灰度百分比待后续 |
+| 容器级更新 Hook | 已实现并单测 | Docker load、Compose recreate、ready 检查、env 备份和旧镜像回滚 |
+| 常驻 OTA 服务 | 未实现 | 当前为一次性 update-once；定时轮询、分块下载和百分比灰度待后续 |
 | 内置只读看板 | 已实现 | 浏览器访问 `/`，支持 token 输入、自动刷新、摄像头/资源/事件展示 |
 | Node-RED 看板 | 未实现 | 内置看板已覆盖最小运维视图，Node-RED 可作为后续扩展 |
 
@@ -233,7 +234,7 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前自动化测试共 67 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
+当前自动化测试共 69 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
 
 - 配置解析、profile 合并和 JSON Schema；
 - 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；
@@ -310,6 +311,7 @@ datasets/               数据集说明，不存放原图
 - [内置看板说明](dashboard/README.md)
 - [最小中心控制面](docs/control_plane.md)
 - [设备证书生命周期](docs/device_certificates.md)
+- [容器级更新 Hook](docs/container_update.md)
 - [交付路线图](docs/roadmap.md)
 
 ## 12. 许可证
