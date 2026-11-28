@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shelf Control Plane</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #0b1018; color: #e8eef8; }
+    header { padding: 24px 30px 16px; border-bottom: 1px solid #23324a; }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    .muted { color: #8fa2be; font-size: 13px; }
+    main { padding: 22px 30px 40px; max-width: 1500px; margin: auto; }
+    .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+    input { background: #121b29; color: #e8eef8; border: 1px solid #33445f; border-radius: 8px; padding: 9px 12px; min-width: 280px; }
+    button { border: 0; border-radius: 8px; padding: 9px 14px; background: #3b82f6; color: #fff; cursor: pointer; }
+    button.secondary { background: #25334d; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .card { background: #111a28; border: 1px solid #25344d; border-radius: 12px; padding: 16px; }
+    .metric { font-size: 28px; font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; background: #111a28; border-radius: 12px; overflow: hidden; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #22314a; vertical-align: top; }
+    th { color: #8fa2be; }
+    .ok { color: #7ff0b0; }
+    .bad { color: #ff9f9f; }
+    .error { color: #ff9f9f; white-space: pre-wrap; margin-bottom: 12px; }
+    #status { padding: 5px 9px; border-radius: 999px; background: #2f2b20; color: #ffd67c; font-size: 12px; }
+    #status.ok { background: #153827; color: #7ff0b0; }
+    h2 { margin: 26px 0 6px; font-size: 16px; }
+    @media (max-width: 720px) { header, main { padding-left: 14px; padding-right: 14px; } }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Shelf Control Plane</h1>
+  <div class="muted">设备、签名版本、灰度和审计只读视图</div>
+</header>
+<main>
+  <div class="bar">
+    <input id="token" type="password" placeholder="Admin / Operator / Viewer token">
+    <button id="save">保存并刷新</button>
+    <button id="refresh" class="secondary">立即刷新</button>
+    <span id="status">loading</span>
+    <span id="updated" class="muted"></span>
+  </div>
+  <div id="error" class="error"></div>
+  <div class="cards">
+    <div class="card"><div class="muted">Devices</div><div id="deviceCount" class="metric">-</div></div>
+    <div class="card"><div class="muted">Releases</div><div id="releaseCount" class="metric">-</div></div>
+    <div class="card"><div class="muted">Active rollouts</div><div id="rolloutCount" class="metric">-</div></div>
+    <div class="card"><div class="muted">Audit entries</div><div id="auditCount" class="metric">-</div></div>
+  </div>
+
+  <h2>Devices</h2>
+  <table><thead><tr><th>ID</th><th>Site</th><th>Ring</th><th>State</th><th>Version</th><th>Last seen</th></tr></thead><tbody id="devices"></tbody></table>
+  <h2>Releases</h2>
+  <table><thead><tr><th>Version</th><th>Signature</th><th>Download URL</th><th>Published</th></tr></thead><tbody id="releases"></tbody></table>
+  <h2>Rollouts</h2>
+  <table><thead><tr><th>Release</th><th>Rings</th><th>Percentage</th><th>State</th><th>Created</th></tr></thead><tbody id="rollouts"></tbody></table>
+  <h2>Audit</h2>
+  <table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Object</th><th>Remote</th></tr></thead><tbody id="audit"></tbody></table>
+</main>
+<script>
+const tokenInput = document.getElementById('token');
+const statusEl = document.getElementById('status');
+const errorEl = document.getElementById('error');
+const updatedEl = document.getElementById('updated');
+let timer = null;
+tokenInput.value = sessionStorage.getItem('shelf_control_token') || '';
+document.getElementById('save').onclick = () => {
+  sessionStorage.setItem('shelf_control_token', tokenInput.value);
+  refresh();
+};
+document.getElementById('refresh').onclick = refresh;
+function headers() {
+  return tokenInput.value ? {Authorization: 'Bearer ' + tokenInput.value} : {};
+}
+function time(value) {
+  return value ? new Date(value).toLocaleString() : '-';
+}
+function cell(text, className='') {
+  const td = document.createElement('td');
+  td.textContent = text ?? '-';
+  td.className = className;
+  return td;
+}
+async function get(path) {
+  const response = await fetch(path, {headers: headers(), cache: 'no-store'});
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+  return response.json();
+}
+function fillTable(id, items, renderRow, emptyText) {
+  const body = document.getElementById(id);
+  body.innerHTML = '';
+  if (!items.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 8;
+    td.className = 'muted';
+    td.textContent = emptyText;
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  items.forEach(item => body.appendChild(renderRow(item)));
+}
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    const [devices, releases, rollouts, audit] = await Promise.all([
+      get('/api/v1/admin/devices'),
+      get('/api/v1/admin/releases'),
+      get('/api/v1/admin/rollouts'),
+      get('/api/v1/admin/audit?limit=100')
+    ]);
+    errorEl.textContent = '';
+    statusEl.textContent = 'authorized';
+    statusEl.className = 'status ok';
+    document.getElementById('deviceCount').textContent = devices.items.length;
+    document.getElementById('releaseCount').textContent = releases.items.length;
+    document.getElementById('rolloutCount').textContent = rollouts.items.filter(item => item.state === 'active').length;
+    document.getElementById('auditCount').textContent = audit.items.length;
+    fillTable('devices', devices.items, item => {
+      const tr = document.createElement('tr');
+      tr.append(cell(item.device_id), cell(item.site_id), cell(item.ring), cell(item.state, item.state === 'active' ? 'ok' : 'bad'), cell(item.current_version), cell(time(item.last_seen_at_ms)));
+      return tr;
+    }, '暂无设备');
+    fillTable('releases', releases.items, item => {
+      const tr = document.createElement('tr');
+      tr.append(cell(item.version), cell(item.signature_verified ? 'verified' : 'unsigned', item.signature_verified ? 'ok' : 'bad'), cell(item.download_url), cell(time(item.published_at_ms)));
+      return tr;
+    }, '暂无版本');
+    fillTable('rollouts', rollouts.items, item => {
+      const tr = document.createElement('tr');
+      tr.append(cell(item.release_version), cell((item.rings || []).join(', ')), cell(item.percentage + '%'), cell(item.state), cell(time(item.created_at_ms)));
+      return tr;
+    }, '暂无灰度');
+    fillTable('audit', audit.items, item => {
+      const tr = document.createElement('tr');
+      tr.append(cell(time(item.occurred_at_ms)), cell(`${item.actor_type}:${item.actor_id}`), cell(item.action), cell(`${item.object_type}:${item.object_id}`), cell(item.remote_addr));
+      return tr;
+    }, '暂无审计记录');
+    updatedEl.textContent = 'updated ' + new Date().toLocaleTimeString();
+  } catch (error) {
+    statusEl.textContent = 'unauthorized/error';
+    statusEl.className = 'status';
+    errorEl.textContent = String(error.message || error);
+  } finally {
+    timer = setTimeout(refresh, 10000);
+  }
+}
+refresh();
+</script>
+</body>
+</html>

@@ -52,6 +52,8 @@ services:
       - --require-signed-releases
     environment:
       SHELF_CONTROL_ADMIN_TOKEN: ${SHELF_CONTROL_ADMIN_TOKEN:-}
+      SHELF_CONTROL_OPERATOR_TOKEN: ${SHELF_CONTROL_OPERATOR_TOKEN:-}
+      SHELF_CONTROL_VIEWER_TOKEN: ${SHELF_CONTROL_VIEWER_TOKEN:-}
       SHELF_CONTROL_RELEASE_PUBLIC_KEY: ${SHELF_CONTROL_RELEASE_PUBLIC_KEY:-}
     volumes:
       - ../certs:/app/certs:ro

@@ -12,6 +12,8 @@
 - 发布版本元数据和 Ed25519 manifest 验签；
 - 按设备 ring 分配升级版本；
 - 管理操作审计和远端地址记录；
+- 只读管理看板；
+- admin/operator/viewer 三角色 token；
 - 设备端一次性 check-update 客户端；
 - 签名 release 下载、SHA256/Ed25519 校验、安全解包；
 - 版本目录 staging、`current` 原子切换、健康钩子和失败回滚。
@@ -25,10 +27,33 @@
 - 管理 UI、SSO 和 RBAC；
 - 设备 token 与 X.509 身份的自动绑定。
 
+## 管理看板
+
+控制面根路径提供离线只读看板：
+
+```text
+http://127.0.0.1:8090/
+```
+
+输入 admin、operator 或 viewer token 后，可查看设备、签名版本、rollout 和审计记录。
+
+## 角色权限
+
+| 角色 | 读取 | 注册/撤销设备 | 创建 rollout | 发布 release |
+|---|---:|---:|---:|---:|
+| viewer | ✅ | ❌ | ❌ | ❌ |
+| operator | ✅ | ✅ | ✅ | ❌ |
+| admin | ✅ | ✅ | ✅ | ✅ |
+
+release 发布被拆成 admin 专属动作，形成最小审批边界。正式审批流、SSO 和细粒度
+RBAC 仍待后续。
+
 ## 启动
 
 ```bash
 export SHELF_CONTROL_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export SHELF_CONTROL_OPERATOR_TOKEN="$(openssl rand -hex 32)"
+export SHELF_CONTROL_VIEWER_TOKEN="$(openssl rand -hex 32)"
 export SHELF_CONTROL_RELEASE_PUBLIC_KEY=/secure/release-public.pem
 
 shelf-control-plane serve \

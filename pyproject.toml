@@ -40,7 +40,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-shelf_inspect = ["api/*.html"]
+shelf_inspect = ["api/*.html", "control_plane/*.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

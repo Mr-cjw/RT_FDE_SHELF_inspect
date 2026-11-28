@@ -159,6 +159,7 @@ class ControlPlaneStore:
         name: str,
         ring: str,
         remote_addr: str | None = None,
+        actor_id: str = "control-plane",
     ) -> tuple[str, dict[str, Any]]:
         if not device_id or not site_id or not ring:
             raise ValueError("device_id, site_id and ring are required")
@@ -184,7 +185,7 @@ class ControlPlaneStore:
             )
             self._insert_audit_locked(
                 "admin",
-                "control-plane",
+                actor_id,
                 "device_registered",
                 "device",
                 device_id,
@@ -268,6 +269,7 @@ class ControlPlaneStore:
         self,
         device_id: str,
         remote_addr: str | None = None,
+        actor_id: str = "control-plane",
     ) -> bool:
         timestamp = now_ms()
         replacement_hash = _token_hash(secrets.token_urlsafe(32))
@@ -284,7 +286,7 @@ class ControlPlaneStore:
                 return False
             self._insert_audit_locked(
                 "admin",
-                "control-plane",
+                actor_id,
                 "device_revoked",
                 "device",
                 device_id,
@@ -339,6 +341,7 @@ class ControlPlaneStore:
         download_url: str,
         signature_verified: bool,
         remote_addr: str | None = None,
+        actor_id: str = "control-plane",
     ) -> dict[str, Any]:
         if not version or not download_url:
             raise ValueError("version and download_url are required")
@@ -367,7 +370,7 @@ class ControlPlaneStore:
             )
             self._insert_audit_locked(
                 "admin",
-                "control-plane",
+                actor_id,
                 "release_published",
                 "release",
                 version,
@@ -404,6 +407,7 @@ class ControlPlaneStore:
         rings: list[str],
         percentage: int = 100,
         remote_addr: str | None = None,
+        actor_id: str = "control-plane",
     ) -> dict[str, Any]:
         if not rings or not all(isinstance(ring, str) and ring for ring in rings):
             raise ValueError("rings must be a non-empty string list")
@@ -436,7 +440,7 @@ class ControlPlaneStore:
             )
             self._insert_audit_locked(
                 "admin",
-                "control-plane",
+                actor_id,
                 "rollout_created",
                 "rollout",
                 rollout_id,

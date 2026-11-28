@@ -199,3 +199,68 @@ def test_rollout_percentage_can_hold_back_devices(tmp_path: Path) -> None:
         assert store.get_update(device)["release_version"] == "2.0.0"
     finally:
         store.close()
+
+
+def test_control_plane_dashboard_and_roles(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    server = ControlPlaneServer(
+        store,
+        "127.0.0.1",
+        0,
+        "admin-secret",
+        operator_token="operator-secret",
+        viewer_token="viewer-secret",
+    )
+    try:
+        server.start()
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        with urllib.request.urlopen(f"{base}/", timeout=3) as response:
+            html = response.read().decode("utf-8")
+        assert "Shelf Control Plane" in html
+
+        status, devices = _request(
+            "GET",
+            f"{base}/api/v1/admin/devices",
+            "viewer-secret",
+        )
+        assert status == 200
+        assert devices == {"items": []}
+
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request(
+                "POST",
+                f"{base}/api/v1/admin/devices",
+                "viewer-secret",
+                {"device_id": "viewer-device", "site_id": "store"},
+            )
+        assert exc.value.code == 403
+
+        status, registered = _request(
+            "POST",
+            f"{base}/api/v1/admin/devices",
+            "operator-secret",
+            {"device_id": "operator-device", "site_id": "store", "ring": "pilot"},
+        )
+        assert status == 201
+        assert registered["device_token"]
+
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request(
+                "POST",
+                f"{base}/api/v1/admin/releases",
+                "operator-secret",
+                {"manifest": {}, "download_url": "https://example.invalid/release.tar.gz"},
+            )
+        assert exc.value.code == 403
+
+        status, audit = _request(
+            "GET",
+            f"{base}/api/v1/admin/audit?limit=10",
+            "viewer-secret",
+        )
+        assert status == 200
+        assert audit["items"][0]["actor_id"] == "operator"
+    finally:
+        server.stop()
+        store.close()

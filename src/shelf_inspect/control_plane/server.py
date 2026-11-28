@@ -5,6 +5,7 @@ import json
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -13,6 +14,18 @@ from shelf_inspect.ops_agent.release import verify_manifest_signature
 from .store import ControlPlaneStore
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+def _load_admin_html() -> str:
+    try:
+        return files("shelf_inspect.control_plane").joinpath("admin.html").read_text(
+            encoding="utf-8"
+        )
+    except (FileNotFoundError, OSError):
+        return "<!doctype html><h1>Shelf Control Plane</h1>"
+
+
+ADMIN_HTML = _load_admin_html()
 
 
 class ControlPlaneServer:
@@ -24,6 +37,8 @@ class ControlPlaneServer:
         admin_token: str,
         release_public_key: str | None = None,
         require_signed_releases: bool = False,
+        operator_token: str | None = None,
+        viewer_token: str | None = None,
     ) -> None:
         if not admin_token:
             raise ValueError("admin_token is required")
@@ -33,6 +48,8 @@ class ControlPlaneServer:
         self.host = host
         self.port = port
         self.admin_token = admin_token
+        self.operator_token = operator_token
+        self.viewer_token = viewer_token
         self.release_public_key = release_public_key
         self.require_signed_releases = require_signed_releases
         self._httpd: ThreadingHTTPServer | None = None
@@ -57,15 +74,40 @@ class ControlPlaneServer:
                 self.end_headers()
                 self.wfile.write(encoded)
 
+            def _send_html(self, status: HTTPStatus, body: str) -> None:
+                encoded = body.encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'self'; script-src 'unsafe-inline'; "
+                    "style-src 'unsafe-inline'; connect-src 'self'; "
+                    "frame-ancestors 'none'",
+                )
+                self.end_headers()
+                self.wfile.write(encoded)
+
             def _bearer_token(self) -> str | None:
                 header = self.headers.get("Authorization", "")
                 if not header.startswith("Bearer "):
                     return None
                 return header[7:].strip() or None
 
-            def _authorized_admin(self) -> bool:
+            def _role_for_token(self) -> str | None:
                 token = self._bearer_token()
-                return bool(token) and hmac.compare_digest(token, server.admin_token)
+                if not token:
+                    return None
+                if hmac.compare_digest(token, server.admin_token):
+                    return "admin"
+                if server.operator_token and hmac.compare_digest(token, server.operator_token):
+                    return "operator"
+                if server.viewer_token and hmac.compare_digest(token, server.viewer_token):
+                    return "viewer"
+                return None
 
             def _authorized_device(self) -> dict[str, Any] | None:
                 token = self._bearer_token()
@@ -96,6 +138,9 @@ class ControlPlaneServer:
             def do_GET(self) -> None:  # noqa: N802
                 try:
                     url = urlparse(self.path)
+                    if url.path in {"/", "/admin"}:
+                        self._send_html(HTTPStatus.OK, ADMIN_HTML)
+                        return
                     if url.path == "/healthz":
                         self._send_json(
                             HTTPStatus.OK,
@@ -103,7 +148,8 @@ class ControlPlaneServer:
                         )
                         return
                     if url.path.startswith("/api/v1/admin/"):
-                        if not self._authorized_admin():
+                        role = self._role_for_token()
+                        if role is None:
                             self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                             return
                         self._admin_get(url.path, parse_qs(url.query))
@@ -155,10 +201,11 @@ class ControlPlaneServer:
                     if not url.path.startswith("/api/v1/admin/"):
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
                         return
-                    if not self._authorized_admin():
+                    role = self._role_for_token()
+                    if role is None:
                         self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                         return
-                    self._admin_post(url.path)
+                    self._admin_post(url.path, role)
                 except KeyError as exc:
                     self._send_json(
                         HTTPStatus.BAD_REQUEST,
@@ -193,7 +240,13 @@ class ControlPlaneServer:
                     return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 
-            def _admin_post(self, path: str) -> None:
+            def _admin_post(self, path: str, role: str) -> None:
+                if path == "/api/v1/admin/releases" and role != "admin":
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "admin_role_required"})
+                    return
+                if role not in {"admin", "operator"}:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "operator_role_required"})
+                    return
                 if path == "/api/v1/admin/devices":
                     body = self._read_json()
                     token, device = server.store.register_device(
@@ -202,6 +255,7 @@ class ControlPlaneServer:
                         name=str(body.get("name", body["device_id"])),
                         ring=str(body.get("ring", "pilot")),
                         remote_addr=self._remote(),
+                        actor_id=role,
                     )
                     self._send_json(
                         HTTPStatus.CREATED,
@@ -216,7 +270,11 @@ class ControlPlaneServer:
                     device_id = path.removeprefix("/api/v1/admin/devices/").removesuffix("/revoke")
                     if not device_id:
                         raise ValueError("device_id is required")
-                    if not server.store.revoke_device(device_id, remote_addr=self._remote()):
+                    if not server.store.revoke_device(
+                        device_id,
+                        remote_addr=self._remote(),
+                        actor_id=role,
+                    ):
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
                         return
                     self._send_json(HTTPStatus.OK, {"revoked": device_id})
@@ -246,6 +304,7 @@ class ControlPlaneServer:
                         download_url=download_url,
                         signature_verified=signature_verified,
                         remote_addr=self._remote(),
+                        actor_id=role,
                     )
                     self._send_json(HTTPStatus.CREATED, {"release": release})
                     return
@@ -260,6 +319,7 @@ class ControlPlaneServer:
                         rings=[str(ring) for ring in rings],
                         percentage=percentage,
                         remote_addr=self._remote(),
+                        actor_id=role,
                     )
                     self._send_json(HTTPStatus.CREATED, {"rollout": rollout})
                     return

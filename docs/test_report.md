@@ -3,12 +3,15 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
-## 2026-11-28 Sprint 5B 控制面与设备更新执行记录
+## 2026-11-28 Sprint 5 控制面与设备更新执行记录
 
-- 测试收集：`75 tests`
-- 全部测试覆盖通过：74 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`73 passed, 2 skipped`
+- 测试收集：`76 tests`
+- 全部测试覆盖通过：75 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`74 passed, 2 skipped`
 - 控制面：
+  - 管理端只读看板
+  - admin/operator/viewer 三角色 token
+  - viewer 只读、operator 设备和 rollout 管理、release 发布仅 admin
   - 管理端注册设备并发放一次性 device token
   - token 哈希落库，不保存明文
   - 重复注册轮换 token，旧 token 立即失效

@@ -24,6 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8090)
     serve.add_argument("--admin-token-env", default="SHELF_CONTROL_ADMIN_TOKEN")
+    serve.add_argument("--operator-token-env", default="SHELF_CONTROL_OPERATOR_TOKEN")
+    serve.add_argument("--viewer-token-env", default="SHELF_CONTROL_VIEWER_TOKEN")
     serve.add_argument("--release-public-key-env", default="SHELF_CONTROL_RELEASE_PUBLIC_KEY")
     serve.add_argument("--require-signed-releases", action="store_true")
 
@@ -95,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: environment variable {args.admin_token_env} is required", file=sys.stderr)
             return 2
         public_key = os.environ.get(args.release_public_key_env) or None
+        operator_token = os.environ.get(args.operator_token_env) or None
+        viewer_token = os.environ.get(args.viewer_token_env) or None
         store = ControlPlaneStore(args.db)
         server = ControlPlaneServer(
             store=store,
@@ -103,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
             admin_token=token,
             release_public_key=public_key,
             require_signed_releases=args.require_signed_releases,
+            operator_token=operator_token,
+            viewer_token=viewer_token,
         )
         try:
             server.start()
