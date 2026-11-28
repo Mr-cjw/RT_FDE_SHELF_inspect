@@ -38,8 +38,12 @@
 <main>
   <div class="bar">
     <input id="token" type="password" placeholder="Admin / Operator / Viewer token">
-    <button id="save">保存并刷新</button>
+    <input id="username" type="text" placeholder="用户名（本地账号）">
+    <input id="password" type="password" placeholder="密码（本地账号）">
+    <button id="login">登录</button>
+    <button id="save">保存 token</button>
     <button id="refresh" class="secondary">立即刷新</button>
+    <button id="logout" class="secondary">退出</button>
     <span id="status">loading</span>
     <span id="updated" class="muted"></span>
   </div>
@@ -65,6 +69,8 @@ const tokenInput = document.getElementById('token');
 const statusEl = document.getElementById('status');
 const errorEl = document.getElementById('error');
 const updatedEl = document.getElementById('updated');
+const usernameInput = document.getElementById('username');
+const passwordInput = document.getElementById('password');
 let timer = null;
 tokenInput.value = sessionStorage.getItem('shelf_control_token') || '';
 document.getElementById('save').onclick = () => {
@@ -72,6 +78,38 @@ document.getElementById('save').onclick = () => {
   refresh();
 };
 document.getElementById('refresh').onclick = refresh;
+document.getElementById('login').onclick = async () => {
+  try {
+    const response = await fetch('/api/v1/auth/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: usernameInput.value, password: passwordInput.value})
+    });
+    if (!response.ok) throw new Error(`login: HTTP ${response.status}`);
+    const payload = await response.json();
+    tokenInput.value = payload.session_token;
+    sessionStorage.setItem('shelf_control_token', payload.session_token);
+    passwordInput.value = '';
+    await refresh();
+  } catch (error) {
+    errorEl.textContent = String(error.message || error);
+  }
+};
+document.getElementById('logout').onclick = async () => {
+  try {
+    if (tokenInput.value) {
+      await fetch('/api/v1/auth/logout', {
+        method: 'POST',
+        headers: {Authorization: 'Bearer ' + tokenInput.value, 'Content-Type': 'application/json'},
+        body: '{}'
+      });
+    }
+  } finally {
+    tokenInput.value = '';
+    sessionStorage.removeItem('shelf_control_token');
+    refresh();
+  }
+};
 function headers() {
   return tokenInput.value ? {Authorization: 'Bearer ' + tokenInput.value} : {};
 }

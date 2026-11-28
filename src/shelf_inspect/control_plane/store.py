@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import secrets
 import sqlite3
@@ -10,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-CONTROL_SCHEMA_VERSION = 5
+CONTROL_SCHEMA_VERSION = 6
 
 
 def now_ms() -> int:
@@ -94,6 +95,29 @@ class ControlPlaneStore:
                     updated_at_ms INTEGER NOT NULL,
                     FOREIGN KEY(release_version) REFERENCES releases(version)
                 );
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    password_salt TEXT NOT NULL,
+                    password_iterations INTEGER NOT NULL,
+                    role TEXT NOT NULL,
+                    group_name TEXT,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS auth_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
+                    expires_at_ms INTEGER NOT NULL,
+                    revoked_at_ms INTEGER,
+                    remote_addr TEXT,
+                    FOREIGN KEY(user_id) REFERENCES users(user_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_sessions_user
+                    ON auth_sessions(user_id, expires_at_ms);
                 CREATE TABLE IF NOT EXISTS audit_log (
                     audit_id TEXT PRIMARY KEY,
                     occurred_at_ms INTEGER NOT NULL,
@@ -164,6 +188,205 @@ class ControlPlaneStore:
                     "UPDATE control_schema_meta SET value = ? WHERE key = 'schema_version'",
                     (str(CONTROL_SCHEMA_VERSION),),
                 )
+
+    def _user_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "user_id": row["user_id"],
+            "username": row["username"],
+            "role": row["role"],
+            "group": row["group_name"],
+            "active": bool(row["active"]),
+            "created_at_ms": row["created_at_ms"],
+            "updated_at_ms": row["updated_at_ms"],
+        }
+
+    def create_user(
+        self,
+        username: str,
+        password: str,
+        role: str,
+        group: str | None = None,
+    ) -> dict[str, Any]:
+        username = username.strip()
+        if not 3 <= len(username) <= 64:
+            raise ValueError("username must be between 3 and 64 characters")
+        if role not in {"admin", "operator", "viewer"}:
+            raise ValueError("user role is invalid")
+        if len(password) < 12:
+            raise ValueError("password must contain at least 12 characters")
+        iterations = 310_000
+        salt = secrets.token_bytes(16)
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
+        timestamp = now_ms()
+        user_id = str(uuid.uuid4())
+        with self._lock, self._connection:
+            try:
+                self._connection.execute(
+                    """
+                    INSERT INTO users(
+                        user_id, username, password_hash, password_salt,
+                        password_iterations, role, group_name, active,
+                        created_at_ms, updated_at_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        username,
+                        digest.hex(),
+                        salt.hex(),
+                        iterations,
+                        role,
+                        group,
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(f"username already exists: {username}") from exc
+        user = self.get_user(username)
+        if user is None:
+            raise RuntimeError("failed to create user")
+        return user
+
+    def get_user(self, username: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM users WHERE username = ?", (username,)
+            ).fetchone()
+        return self._user_dict(row) if row else None
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM users ORDER BY username ASC"
+            ).fetchall()
+        return [self._user_dict(row) for row in rows]
+
+    def authenticate_user(self, username: str, password: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM users WHERE username = ? AND active = 1", (username,)
+            ).fetchone()
+        if row is None:
+            return None
+        digest = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode(),
+            bytes.fromhex(row["password_salt"]),
+            int(row["password_iterations"]),
+        )
+        if not hmac.compare_digest(digest.hex(), row["password_hash"]):
+            return None
+        return self._user_dict(row)
+
+    def create_session(
+        self,
+        username: str,
+        ttl_sec: int = 8 * 3600,
+        remote_addr: str | None = None,
+    ) -> tuple[str, dict[str, Any], int]:
+        user = self.get_user(username)
+        if user is None or not user["active"]:
+            raise ValueError("user is not active")
+        token = secrets.token_urlsafe(32)
+        timestamp = now_ms()
+        expires_at_ms = timestamp + ttl_sec * 1000
+        with self._lock, self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO auth_sessions(
+                    token_hash, user_id, created_at_ms, expires_at_ms, remote_addr
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (_token_hash(token), user["user_id"], timestamp, expires_at_ms, remote_addr),
+            )
+        return token, user, expires_at_ms
+
+    def authenticate_session(self, token: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                """
+                SELECT u.*, s.expires_at_ms, s.revoked_at_ms
+                FROM auth_sessions s
+                JOIN users u ON u.user_id = s.user_id
+                WHERE s.token_hash = ? AND u.active = 1
+                """,
+                (_token_hash(token),),
+            ).fetchone()
+        if row is None:
+            return None
+        if row["revoked_at_ms"] is not None or int(row["expires_at_ms"]) <= now_ms():
+            return None
+        return {
+            "role": row["role"],
+            "actor_id": row["username"],
+            "group": row["group_name"] or "",
+            "user_id": row["user_id"],
+            "auth_type": "session",
+        }
+
+    def revoke_session(self, token: str) -> bool:
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                """
+                UPDATE auth_sessions SET revoked_at_ms = ?
+                WHERE token_hash = ? AND revoked_at_ms IS NULL
+                """,
+                (now_ms(), _token_hash(token)),
+            )
+            return cursor.rowcount == 1
+
+    def disable_user(self, username: str) -> bool:
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "UPDATE users SET active = 0, updated_at_ms = ? WHERE username = ?",
+                (now_ms(), username),
+            )
+            if cursor.rowcount != 1:
+                return False
+            user = self.get_user(username)
+            if user is None:
+                return False
+            self._connection.execute(
+                "UPDATE auth_sessions SET revoked_at_ms = ? WHERE user_id = ? AND revoked_at_ms IS NULL",
+                (now_ms(), user["user_id"]),
+            )
+        return True
+
+    def reset_password(self, username: str, password: str) -> bool:
+        if len(password) < 12:
+            raise ValueError("password must contain at least 12 characters")
+        salt = secrets.token_bytes(16)
+        iterations = 310_000
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                """
+                UPDATE users
+                SET password_hash = ?, password_salt = ?,
+                    password_iterations = ?, updated_at_ms = ?
+                WHERE username = ?
+                """,
+                (digest.hex(), salt.hex(), iterations, now_ms(), username),
+            )
+            if cursor.rowcount != 1:
+                return False
+            user = self.get_user(username)
+            if user is not None:
+                self._connection.execute(
+                    "UPDATE auth_sessions SET revoked_at_ms = ? WHERE user_id = ? AND revoked_at_ms IS NULL",
+                    (now_ms(), user["user_id"]),
+                )
+        return True
+
+    def prune_sessions(self, now: int | None = None) -> int:
+        cutoff = now if now is not None else now_ms()
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM auth_sessions WHERE expires_at_ms <= ? OR revoked_at_ms IS NOT NULL",
+                (cutoff,),
+            )
+            return int(cursor.rowcount)
 
     def record_audit(
         self,

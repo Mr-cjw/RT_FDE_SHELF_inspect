@@ -78,7 +78,38 @@ admin 的 group 与 release 的 `approval_group` 一致；超过
 curl -sS -X POST http://127.0.0.1:8090/api/v1/admin/releases/0.2.0/withdraw   -H "Authorization: Bearer $SHELF_CONTROL_OPERATOR_TOKEN"   -H "Content-Type: application/json" -d '{}'
 ```
 
-正式 SSO、审批人组管理和审批通知仍待后续。
+正式 SSO、审批组管理和审批通知仍待后续；当前已提供本地用户、PBKDF2
+密码哈希、会话 token 哈希、会话过期和登录限速。
+
+## 本地用户与登录
+
+环境变量 token 仍然保留，适合服务间调用和应急运维。日常管理可使用本地用户：
+
+```bash
+export SHELF_USER_PASSWORD="replace-with-a-long-password"
+
+shelf-control-plane user add   --db ./data/control/control.sqlite3   --username alice   --role admin   --group platform
+
+shelf-control-plane user list --db ./data/control/control.sqlite3
+shelf-control-plane user disable --db ./data/control/control.sqlite3 --username alice
+shelf-control-plane user reset-password --db ./data/control/control.sqlite3 --username alice
+```
+
+登录：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8090/api/v1/auth/login   -H "Content-Type: application/json"   -d '{"username":"alice","password":"..."}'
+```
+
+返回的 `session_token` 可用于 Bearer 鉴权。会话 token 哈希存储，默认 8 小时过期；
+连续登录失败默认 5 次后锁定 5 分钟。退出接口：
+
+```text
+POST /api/v1/auth/logout
+GET  /api/v1/auth/me
+```
+
+控制面看板已支持用户名/密码登录，也可继续直接输入环境变量 token。
 
 ## 启动
 

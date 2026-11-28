@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import urllib.error
 import urllib.request
@@ -386,7 +387,7 @@ def test_control_plane_schema_v2_release_is_migrated_to_approved(tmp_path: Path)
         version = store._connection.execute(
             "SELECT value FROM control_schema_meta WHERE key = 'schema_version'"
         ).fetchone()["value"]
-        assert version == "5"
+        assert version == "6"
         assert release["required_approvals"] == 1
         assert release["approvals"] == []
     finally:
@@ -608,3 +609,115 @@ def test_named_identity_parser_supports_approval_group() -> None:
     identities = _parse_named_identities("alice@platform:token-a,bob:token-b", "admin")
     assert identities["token-a"] == ("admin", "alice", "platform")
     assert identities["token-b"] == ("admin", "bob", None)
+
+
+def test_local_user_password_and_session_lifecycle(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    try:
+        user = store.create_user("alice", "correct-horse-battery", "admin", "platform")
+        assert user["role"] == "admin"
+        assert user["group"] == "platform"
+        raw = (tmp_path / "control.sqlite3").read_bytes()
+        wal = tmp_path / "control.sqlite3-wal"
+        raw += wal.read_bytes() if wal.exists() else b""
+        assert b"correct-horse-battery" not in raw
+        assert store.authenticate_user("alice", "wrong-password") is None
+        assert store.authenticate_user("alice", "correct-horse-battery")["username"] == "alice"
+        token, _, expires_at_ms = store.create_session("alice", ttl_sec=60)
+        identity = store.authenticate_session(token)
+        assert identity["role"] == "admin"
+        assert identity["group"] == "platform"
+        assert expires_at_ms > 0
+        assert store.revoke_session(token)
+        assert store.authenticate_session(token) is None
+        assert store.reset_password("alice", "new-correct-horse-battery")
+        assert store.authenticate_user("alice", "correct-horse-battery") is None
+        assert store.authenticate_user("alice", "new-correct-horse-battery") is not None
+        assert store.disable_user("alice")
+        assert store.get_user("alice")["active"] is False
+    finally:
+        store.close()
+
+
+def test_login_session_can_access_control_plane_and_logout(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    store.create_user("viewer1", "viewer-password-long", "viewer", "platform")
+    server = ControlPlaneServer(store, "127.0.0.1", 0, "admin-secret")
+    try:
+        server.start()
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        status, login = _request(
+            "POST",
+            f"{base}/api/v1/auth/login",
+            "",
+            {"username": "viewer1", "password": "viewer-password-long"},
+        )
+        assert status == 200
+        session_token = login["session_token"]
+        assert session_token
+        status, devices = _request(
+            "GET", f"{base}/api/v1/admin/devices", session_token
+        )
+        assert status == 200
+        assert devices == {"items": []}
+        status, me = _request("GET", f"{base}/api/v1/auth/me", session_token)
+        assert status == 200
+        assert me["identity"]["actor_id"] == "viewer1"
+        status, _ = _request(
+            "POST", f"{base}/api/v1/auth/logout", session_token, {}
+        )
+        assert status == 200
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request("GET", f"{base}/api/v1/admin/devices", session_token)
+        assert exc.value.code == 401
+    finally:
+        server.stop()
+        store.close()
+
+
+def test_login_rate_limit_and_session_expiry(tmp_path: Path) -> None:
+    import time
+
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    store.create_user("viewer2", "viewer-password-long", "viewer")
+    server = ControlPlaneServer(
+        store,
+        "127.0.0.1",
+        0,
+        "admin-secret",
+        login_max_failures=2,
+        login_window_sec=60,
+    )
+    try:
+        server.start()
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        for _ in range(2):
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                _request(
+                    "POST",
+                    f"{base}/api/v1/auth/login",
+                    "",
+                    {"username": "viewer2", "password": "wrong-password"},
+                )
+            assert exc.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request(
+                "POST",
+                f"{base}/api/v1/auth/login",
+                "",
+                {"username": "viewer2", "password": "viewer-password-long"},
+            )
+        assert exc.value.code == 429
+
+        token, _, _ = store.create_session("viewer2", ttl_sec=60)
+        store._connection.execute(
+            "UPDATE auth_sessions SET expires_at_ms = ? WHERE token_hash = ?",
+            (int(time.time() * 1000) - 1, hashlib.sha256(token.encode()).hexdigest()),
+        )
+        store._connection.commit()
+        assert store.authenticate_session(token) is None
+    finally:
+        server.stop()
+        store.close()

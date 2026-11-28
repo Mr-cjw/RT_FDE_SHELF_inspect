@@ -63,6 +63,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--approval-group-env", default="SHELF_CONTROL_APPROVAL_GROUP"
     )
     serve.add_argument("--approval-timeout-sec", type=int, default=None)
+    serve.add_argument("--session-ttl-sec", type=int, default=None)
+    serve.add_argument("--login-max-failures", type=int, default=None)
+    serve.add_argument("--login-window-sec", type=int, default=None)
     serve.add_argument("--release-public-key-env", default="SHELF_CONTROL_RELEASE_PUBLIC_KEY")
     serve.add_argument("--require-signed-releases", action="store_true")
 
@@ -103,6 +106,24 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--jitter-sec", type=float, default=5.0)
     agent.add_argument("--max-backoff-sec", type=float, default=900.0)
     agent.add_argument("--health-json", default='{"ready": true}')
+
+    user = sub.add_parser("user", help="manage local control-plane users")
+    user_sub = user.add_subparsers(dest="user_command", required=True)
+    user_add = user_sub.add_parser("add")
+    user_add.add_argument("--db", default="./data/control/control.sqlite3")
+    user_add.add_argument("--username", required=True)
+    user_add.add_argument("--role", choices=["admin", "operator", "viewer"], required=True)
+    user_add.add_argument("--group", default=None)
+    user_add.add_argument("--password-env", default="SHELF_USER_PASSWORD")
+    user_list = user_sub.add_parser("list")
+    user_list.add_argument("--db", default="./data/control/control.sqlite3")
+    user_disable = user_sub.add_parser("disable")
+    user_disable.add_argument("--db", default="./data/control/control.sqlite3")
+    user_disable.add_argument("--username", required=True)
+    user_reset = user_sub.add_parser("reset-password")
+    user_reset.add_argument("--db", default="./data/control/control.sqlite3")
+    user_reset.add_argument("--username", required=True)
+    user_reset.add_argument("--password-env", default="SHELF_USER_PASSWORD")
 
     cert = sub.add_parser("cert", help="manage offline device client certificates")
     cert_sub = cert.add_subparsers(dest="cert_command", required=True)
@@ -164,6 +185,15 @@ def main(argv: list[str] | None = None) -> int:
                 approval_timeout_sec = int(
                     os.environ.get("SHELF_CONTROL_APPROVAL_TIMEOUT_SEC", "86400")
                 )
+            session_ttl_sec = args.session_ttl_sec
+            if session_ttl_sec is None:
+                session_ttl_sec = int(os.environ.get("SHELF_CONTROL_SESSION_TTL_SEC", "28800"))
+            login_max_failures = args.login_max_failures
+            if login_max_failures is None:
+                login_max_failures = int(os.environ.get("SHELF_CONTROL_LOGIN_MAX_FAILURES", "5"))
+            login_window_sec = args.login_window_sec
+            if login_window_sec is None:
+                login_window_sec = int(os.environ.get("SHELF_CONTROL_LOGIN_WINDOW_SEC", "300"))
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
@@ -181,6 +211,9 @@ def main(argv: list[str] | None = None) -> int:
             required_approvals_default=required_approvals,
             approval_group_default=approval_group,
             approval_timeout_sec=approval_timeout_sec,
+            session_ttl_sec=session_ttl_sec,
+            login_max_failures=login_max_failures,
+            login_window_sec=login_window_sec,
         )
         try:
             server.start()
@@ -373,6 +406,62 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             return 0
         return 0
+    if args.command == "user":
+        store = ControlPlaneStore(args.db)
+        try:
+            if args.user_command == "add":
+                password = os.environ.get(args.password_env, "")
+                if not password:
+                    print(
+                        f"error: environment variable {args.password_env} is required",
+                        file=sys.stderr,
+                    )
+                    return 2
+                user = store.create_user(args.username, password, args.role, args.group)
+                store.record_audit(
+                    "admin", "local-cli", "user_created", "user", args.username
+                )
+                print(json.dumps({"ok": True, "user": user}, ensure_ascii=False, indent=2))
+                return 0
+            if args.user_command == "list":
+                print(
+                    json.dumps(
+                        {"ok": True, "items": store.list_users()},
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+                return 0
+            if args.user_command == "disable":
+                if not store.disable_user(args.username):
+                    print(f"error: user not found: {args.username}", file=sys.stderr)
+                    return 1
+                store.record_audit(
+                    "admin", "local-cli", "user_disabled", "user", args.username
+                )
+                print(json.dumps({"ok": True, "disabled": args.username}))
+                return 0
+            if args.user_command == "reset-password":
+                password = os.environ.get(args.password_env, "")
+                if not password:
+                    print(
+                        f"error: environment variable {args.password_env} is required",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if not store.reset_password(args.username, password):
+                    print(f"error: user not found: {args.username}", file=sys.stderr)
+                    return 1
+                store.record_audit(
+                    "admin", "local-cli", "user_password_reset", "user", args.username
+                )
+                print(json.dumps({"ok": True, "username": args.username}))
+                return 0
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        finally:
+            store.close()
     if args.command == "cert":
         manager = DeviceCertificateManager(args.state_dir)
         try:

@@ -44,6 +44,9 @@ class ControlPlaneServer:
         required_approvals_default: int = 1,
         approval_group_default: str | None = None,
         approval_timeout_sec: int = 86400,
+        session_ttl_sec: int = 8 * 3600,
+        login_max_failures: int = 5,
+        login_window_sec: int = 300,
     ) -> None:
         if not admin_token:
             raise ValueError("admin_token is required")
@@ -66,6 +69,15 @@ class ControlPlaneServer:
             raise ValueError("required_approvals_default must be between 1 and 10")
         if approval_timeout_sec <= 0:
             raise ValueError("approval_timeout_sec must be positive")
+        if session_ttl_sec <= 0:
+            raise ValueError("session_ttl_sec must be positive")
+        if login_max_failures <= 0 or login_window_sec <= 0:
+            raise ValueError("login throttle settings must be positive")
+        self.session_ttl_sec = session_ttl_sec
+        self.login_max_failures = login_max_failures
+        self.login_window_sec = login_window_sec
+        self._login_failures: dict[str, list[float]] = {}
+        self._login_lock = threading.Lock()
         self.required_approvals_default = required_approvals_default
         self.approval_group_default = approval_group_default or None
         self.approval_timeout_sec = approval_timeout_sec
@@ -135,10 +147,38 @@ class ControlPlaneServer:
                 if server.viewer_token and hmac.compare_digest(token, server.viewer_token):
                     return {"role": "viewer", "actor_id": "viewer", "group": ""}
                 identity = server.extra_identities.get(token)
-                if identity is None:
-                    return None
-                role, actor_id, group = identity
-                return {"role": role, "actor_id": actor_id, "group": group or ""}
+                if identity is not None:
+                    role, actor_id, group = identity
+                    return {
+                        "role": role,
+                        "actor_id": actor_id,
+                        "group": group or "",
+                        "auth_type": "env_token",
+                    }
+                session_identity = server.store.authenticate_session(token)
+                if session_identity is not None:
+                    return session_identity
+                return None
+
+            def _login_allowed(self) -> bool:
+                remote = self._remote()
+                now = time.monotonic()
+                with server._login_lock:
+                    failures = [
+                        stamp
+                        for stamp in server._login_failures.get(remote, [])
+                        if now - stamp <= server.login_window_sec
+                    ]
+                    if failures:
+                        server._login_failures[remote] = failures
+                    else:
+                        server._login_failures.pop(remote, None)
+                    return len(failures) < server.login_max_failures
+
+            def _record_login_failure(self) -> None:
+                remote = self._remote()
+                with server._login_lock:
+                    server._login_failures.setdefault(remote, []).append(time.monotonic())
 
             def _authorized_device(self) -> dict[str, Any] | None:
                 token = self._bearer_token()
@@ -178,6 +218,13 @@ class ControlPlaneServer:
                             {"status": "ok", "store": server.store.health()},
                         )
                         return
+                    if url.path == "/api/v1/auth/me":
+                        identity = self._identity_for_token()
+                        if identity is None:
+                            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                            return
+                        self._send_json(HTTPStatus.OK, {"identity": identity})
+                        return
                     if url.path.startswith("/api/v1/admin/"):
                         identity = self._identity_for_token()
                         if identity is None:
@@ -206,6 +253,66 @@ class ControlPlaneServer:
             def do_POST(self) -> None:  # noqa: N802
                 try:
                     url = urlparse(self.path)
+                    if url.path == "/api/v1/auth/login":
+                        if not self._login_allowed():
+                            self._send_json(
+                                HTTPStatus.TOO_MANY_REQUESTS,
+                                {"error": "login_rate_limited"},
+                            )
+                            return
+                        body = self._read_json()
+                        username = str(body.get("username", ""))
+                        password = str(body.get("password", ""))
+                        user = server.store.authenticate_user(username, password)
+                        if user is None:
+                            self._record_login_failure()
+                            server.store.record_audit(
+                                "auth",
+                                username or "unknown",
+                                "login_failed",
+                                "session",
+                                username or "unknown",
+                                remote_addr=self._remote(),
+                            )
+                            self._send_json(
+                                HTTPStatus.UNAUTHORIZED,
+                                {"error": "invalid_credentials"},
+                            )
+                            return
+                        session_token, user, expires_at_ms = server.store.create_session(
+                            username=username,
+                            ttl_sec=server.session_ttl_sec,
+                            remote_addr=self._remote(),
+                        )
+                        with server._login_lock:
+                            server._login_failures.pop(self._remote(), None)
+                        server.store.record_audit(
+                            "user",
+                            username,
+                            "login_succeeded",
+                            "session",
+                            username,
+                            remote_addr=self._remote(),
+                        )
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "session_token": session_token,
+                                "expires_at_ms": expires_at_ms,
+                                "user": user,
+                            },
+                        )
+                        return
+                    if url.path == "/api/v1/auth/logout":
+                        token = self._bearer_token()
+                        if not token or not server.store.revoke_session(token):
+                            self._send_json(
+                                HTTPStatus.UNAUTHORIZED,
+                                {"error": "session_required"},
+                            )
+                            return
+                        self._send_json(HTTPStatus.OK, {"logged_out": True})
+                        return
                     if url.path == "/api/v1/device/heartbeat":
                         device = self._authorized_device()
                         if device is None:
@@ -441,6 +548,7 @@ class ControlPlaneServer:
     def start(self) -> None:
         if self._httpd is not None:
             return
+        self.store.prune_sessions()
         self._httpd = ThreadingHTTPServer((self.host, self.port), self._handler_factory())
         self._thread = threading.Thread(
             target=self._httpd.serve_forever,
