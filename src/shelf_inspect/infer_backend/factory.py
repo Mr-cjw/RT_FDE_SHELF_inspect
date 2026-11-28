@@ -16,7 +16,11 @@ def get_engine(config: BackendConfig) -> BaseInfer:
     if backend_type == "mock":
         from .mock import MockBackend
 
-        return MockBackend(metadata, class_names=config.class_names)
+        return MockBackend(
+            metadata,
+            class_names=config.class_names,
+            options=config.options,
+        )
     if backend_type == "onnx":
         from .onnx import OnnxBackend
 

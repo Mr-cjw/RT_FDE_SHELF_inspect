@@ -25,6 +25,8 @@ cp -a \
   "$ROOT/scripts/backup.sh" \
   "$ROOT/scripts/export_yolo_onnx.py" \
   "$ROOT/scripts/rehearse_compose_update.py" \
+  "$ROOT/scripts/rtsp_test_server.py" \
+  "$ROOT/scripts/rtsp_e2e_soak.py" \
   "$WORK/scripts/"
 cp -a \
   "$ROOT/README.md" \

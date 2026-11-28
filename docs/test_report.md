@@ -3,6 +3,22 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
+## 2026-11-28 合成 RTSP 30 分钟软件闭环
+
+- 环境：Docker 镜像内 Python 3.12、OpenCV、GStreamer RTSP Server 1.28.2、Mosquitto 2
+- 链路：合成 VP8 RTSP → OpenCV 解码 → Mock 检测注入 → 时序状态机 → JPEG 截图
+  → SQLite incident/outbox → Mosquitto → 只读 API
+- 时长：`1800` 秒，30 秒采样一次，共 `49` 个采样点
+- 帧数：`8946`，服务正常退出，`/readyz` 采样 `49/49` 为 ready
+- 事件：生成 `1` 个 incident、`1` 张可解码的 `640×480` JPEG 截图、MQTT 收到
+  `incident_opened`，outbox pending 为 `0`
+- 断流恢复：停止 RTSP 源后 `4031 ms` 检测到不 ready；重启后 `9110 ms` 恢复，
+  camera `reconnects=1`
+- 容器内存：`60876–63047 KiB`，中位数 `61962 KiB`；最大采集队列深度 `1`
+- 结论：验证了无硬件条件下的 RTSP 采集、状态机、截图、持久化、MQTT 和 API 软件链路
+- 签名离线包：160 MiB，55 个文件 SHA256 通过，Ed25519 验签通过
+- 边界：检测框由 Mock 注入，不能作为 YOLO 精度、真实摄像头画质、NPU 性能或门店验收证据
+
 ## 2026-11-28 真实 Compose 升级与自动回滚演练
 
 - 环境：Docker Engine + Docker Compose v5.8.1，本机 x86_64
@@ -18,9 +34,9 @@
 
 ## 2026-11-28 Sprint 5 控制面与设备更新执行记录
 
-- 测试收集：`90 tests`
-- 全部测试覆盖通过：89 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`88 passed, 2 skipped`
+- 测试收集：`91 tests`
+- 全部测试覆盖通过：90 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`89 passed, 2 skipped`
 - 控制面：
   - 管理端只读看板
   - admin/operator/viewer 三角色 token
@@ -113,7 +129,7 @@
 - Ruff：发现并修复 1 个未使用导入，最终检查通过
 - Docker 镜像：构建成功，容器 `/healthz`、`/readyz` 正常；返回 schema v2、摄像头队列和资源指标
 - 离线包：`159 MiB`，内部 `SHA256SUMS` 校验通过，包含镜像、weights、Dockerfile、测试 broker 配置和安装/健康/备份/日志脚本
-- 待补：真实 2/4 路摄像头吞吐、30 分钟持续浸泡、真实模型精度和 RK3588/310B 数据
+- 待补：真实 2/4 路摄像头吞吐、真实摄像头 30 分钟持续浸泡、真实模型精度和 RK3588/310B 数据
 
 ## 2026-11-28 Sprint 1 自动化执行记录
 
@@ -133,7 +149,7 @@
   - 摄像头连接状态对 `/readyz` 的影响；
   - `file` 视频回放源和 OpenCV 画面读取；
   - 截图硬磁盘配额清理。
-- 未执行：真实 YOLO 权重、真实 RTSP 30 分钟浸泡、RK3588、昇腾 310B、VLM 延迟
+- 未执行：真实 YOLO 权重、真实摄像头 30 分钟浸泡、RK3588、昇腾 310B、VLM 延迟
 
 ## 2026-11-27 软件基线记录
 

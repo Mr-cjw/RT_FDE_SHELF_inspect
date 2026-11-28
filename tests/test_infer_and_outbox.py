@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 
 from shelf_inspect.config import load_config_bundle
-from shelf_inspect.infer_backend.base import BackendUnavailable
+from shelf_inspect.infer_backend.base import BackendUnavailable, ModelMetadata
 from shelf_inspect.infer_backend.factory import get_engine
+from shelf_inspect.infer_backend.mock import MockBackend
 from shelf_inspect.models import AlarmEvent, AlarmEventType, Detection, Frame
 from shelf_inspect.mqtt_client.sender import OutboxWorker
 from shelf_inspect.storage.sqlite_store import SqliteStore
@@ -27,6 +28,27 @@ def test_mock_backend_contract(config_dir: Path) -> None:
     assert len(detections) == 1
     assert isinstance(detections[0], Detection)
     backend.release()
+
+
+def test_mock_backend_supports_synthetic_image_detections() -> None:
+    backend = MockBackend(
+        ModelMetadata(
+            backend="mock",
+            model_path="",
+            model_version="synthetic-rtsp-test",
+            device_id="cpu",
+        ),
+        class_names=("product", "empty_slot"),
+        options={
+            "synthetic_detections": [
+                {"class_name": "empty_slot", "confidence": 0.95, "bbox": [0.1, 0.2, 0.4, 0.7]}
+            ]
+        },
+    )
+    detections = backend.infer(Frame("cam", 0, 1000, image=object()))
+    assert len(detections) == 1
+    assert detections[0].class_name == "empty_slot"
+    assert detections[0].confidence == pytest.approx(0.95)
 
 
 def test_unknown_backend_is_rejected(config_dir: Path, monkeypatch) -> None:

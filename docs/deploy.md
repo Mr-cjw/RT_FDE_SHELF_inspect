@@ -192,3 +192,39 @@ mTLS 发布/订阅链路。
 ```
 
 报告写入 `logs/soak-*/summary.json` 和 `samples.ndjson`。没有真实权重和摄像头时，只能证明进程、API、SQLite 和资源曲线稳定，不能证明模型精度。
+
+## 13. 无硬件 RTSP 软件闭环
+
+Ubuntu 主机安装 GStreamer RTSP Server 测试依赖：
+
+```bash
+sudo apt install gir1.2-gst-rtsp-server-1.0
+```
+
+运行合成 VP8 RTSP 源、Docker 服务、真实 OpenCV 解码、Mock 检测注入、
+截图、SQLite、Mosquitto 和 API 的 30 分钟浸泡：
+
+```bash
+PYTHONPATH=src python3 scripts/rtsp_e2e_soak.py \
+  --duration-sec 1800 \
+  --outage-after-sec 300 \
+  --sample-sec 30
+```
+
+脚本会执行一次 RTSP 断流并恢复，校验首帧、截图、MQTT 消息、outbox 清空、
+重连次数、RSS 和队列深度；报告写入 `logs/rtsp-e2e-*/summary.json`。
+结果只证明软件链路，不代表真实 YOLO 精度或摄像头画质。
+
+独立调试 RTSP 测试源：
+
+```bash
+python3 scripts/rtsp_test_server.py --port 8554 --path /shelf
+# rtsp://127.0.0.1:8554/shelf
+```
+
+离线包内运行同一脚本时可跳过源码构建，直接使用包内镜像：
+
+```bash
+PYTHONPATH=src python3 scripts/rtsp_e2e_soak.py \
+  --skip-build --image rt-fde-shelf-inspect:0.1.0
+```
