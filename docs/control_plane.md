@@ -39,14 +39,16 @@ http://127.0.0.1:8090/
 
 ## 角色权限
 
-| 角色 | 读取 | 注册/撤销设备 | 创建 rollout | 发布 release |
-|---|---:|---:|---:|---:|
-| viewer | ✅ | ❌ | ❌ | ❌ |
-| operator | ✅ | ✅ | ✅ | ❌ |
-| admin | ✅ | ✅ | ✅ | ✅ |
+| 角色 | 读取 | 注册/撤销设备 | 提交 release | 创建 rollout | 审批 release |
+|---|---:|---:|---:|---:|---:|
+| viewer | ✅ | ❌ | ❌ | ❌ | ❌ |
+| operator | ✅ | ✅ | ✅ | ✅ | ❌ |
+| admin | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-release 发布被拆成 admin 专属动作，形成最小审批边界。正式审批流、SSO 和细粒度
-RBAC 仍待后续。
+operator 提交的 release 进入 `pending_approval`，必须由 admin 审批后才能创建
+rollout。admin 自己提交的 release 直接进入 `approved`，用于紧急维护。
+
+正式审批流的时间窗口、审批人组、SSO 和更细粒度 RBAC 仍待后续。
 
 ## 启动
 
@@ -86,6 +88,22 @@ curl -sS -X POST http://127.0.0.1:8090/api/v1/admin/devices \
 返回的 `device_token` 只展示一次，必须存到设备安全配置中。
 
 ### 发布版本
+
+operator 提交后会进入待审批状态：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8090/api/v1/admin/releases   -H "Authorization: Bearer $SHELF_CONTROL_OPERATOR_TOKEN"   -H "Content-Type: application/json"   -d '{"version":"0.2.0","manifest":{...},"download_url":"https://internal/releases/0.2.0.tar.gz"}'
+```
+
+admin 审批或拒绝：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8090/api/v1/admin/releases/0.2.0/approve   -H "Authorization: Bearer $SHELF_CONTROL_ADMIN_TOKEN"   -H "Content-Type: application/json"   -d '{"note":"pilot approved"}'
+
+curl -sS -X POST http://127.0.0.1:8090/api/v1/admin/releases/0.2.0/reject   -H "Authorization: Bearer $SHELF_CONTROL_ADMIN_TOKEN"   -H "Content-Type: application/json"   -d '{"note":"validation failed"}'
+```
+
+审批前 rollout 创建会被拒绝。
 
 发布前先生成签名 manifest。发布 API 只验证 manifest 签名，不代替设备侧完整
 文件 SHA256 校验。

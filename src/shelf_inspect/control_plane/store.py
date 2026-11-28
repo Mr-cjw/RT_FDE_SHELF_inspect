@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-CONTROL_SCHEMA_VERSION = 2
+CONTROL_SCHEMA_VERSION = 3
 
 
 def now_ms() -> int:
@@ -65,6 +65,11 @@ class ControlPlaneStore:
                     manifest_json TEXT NOT NULL,
                     download_url TEXT NOT NULL,
                     signature_verified INTEGER NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'approved',
+                    submitted_by TEXT,
+                    approved_at_ms INTEGER,
+                    approved_by TEXT,
+                    approval_note TEXT,
                     published_at_ms INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS rollouts (
@@ -92,6 +97,22 @@ class ControlPlaneStore:
                     ON audit_log(occurred_at_ms);
                 """
             )
+            release_columns = {
+                str(row["name"])
+                for row in self._connection.execute("PRAGMA table_info(releases)").fetchall()
+            }
+            release_migrations = {
+                "state": "TEXT NOT NULL DEFAULT 'approved'",
+                "submitted_by": "TEXT",
+                "approved_at_ms": "INTEGER",
+                "approved_by": "TEXT",
+                "approval_note": "TEXT",
+            }
+            for column, definition in release_migrations.items():
+                if column not in release_columns:
+                    self._connection.execute(
+                        f"ALTER TABLE releases ADD COLUMN {column} {definition}"
+                    )
             rollout_columns = {
                 str(row["name"])
                 for row in self._connection.execute("PRAGMA table_info(rollouts)").fetchall()
@@ -342,22 +363,34 @@ class ControlPlaneStore:
         signature_verified: bool,
         remote_addr: str | None = None,
         actor_id: str = "control-plane",
+        state: str = "approved",
+        approval_note: str | None = None,
     ) -> dict[str, Any]:
         if not version or not download_url:
             raise ValueError("version and download_url are required")
+        if state not in {"pending_approval", "approved", "rejected"}:
+            raise ValueError("release state is invalid")
         if not isinstance(manifest, dict) or manifest.get("version") not in {None, version}:
             raise ValueError("manifest.version must match release version")
         timestamp = now_ms()
+        approved = state == "approved"
         with self._lock, self._connection:
             self._connection.execute(
                 """
                 INSERT INTO releases(
-                    version, manifest_json, download_url, signature_verified, published_at_ms
-                ) VALUES (?, ?, ?, ?, ?)
+                    version, manifest_json, download_url, signature_verified,
+                    state, submitted_by, approved_at_ms, approved_by,
+                    approval_note, published_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(version) DO UPDATE SET
                     manifest_json = excluded.manifest_json,
                     download_url = excluded.download_url,
                     signature_verified = excluded.signature_verified,
+                    state = excluded.state,
+                    submitted_by = excluded.submitted_by,
+                    approved_at_ms = excluded.approved_at_ms,
+                    approved_by = excluded.approved_by,
+                    approval_note = excluded.approval_note,
                     published_at_ms = excluded.published_at_ms
                 """,
                 (
@@ -365,17 +398,22 @@ class ControlPlaneStore:
                     json.dumps(manifest, ensure_ascii=False),
                     download_url,
                     int(signature_verified),
+                    state,
+                    actor_id,
+                    timestamp if approved else None,
+                    actor_id if approved else None,
+                    approval_note,
                     timestamp,
                 ),
             )
             self._insert_audit_locked(
                 "admin",
                 actor_id,
-                "release_published",
+                "release_published" if approved else "release_submitted",
                 "release",
                 version,
                 remote_addr,
-                {"signature_verified": signature_verified},
+                {"signature_verified": signature_verified, "state": state},
             )
         return self.get_release(version) or {}
 
@@ -391,6 +429,11 @@ class ControlPlaneStore:
             "manifest": json.loads(row["manifest_json"]),
             "download_url": row["download_url"],
             "signature_verified": bool(row["signature_verified"]),
+            "state": row["state"],
+            "submitted_by": row["submitted_by"],
+            "approved_at_ms": row["approved_at_ms"],
+            "approved_by": row["approved_by"],
+            "approval_note": row["approval_note"],
             "published_at_ms": row["published_at_ms"],
         }
 
@@ -400,6 +443,77 @@ class ControlPlaneStore:
                 "SELECT version FROM releases ORDER BY published_at_ms DESC"
             ).fetchall()
         return [release for row in rows if (release := self.get_release(row["version"]))]
+
+    def approve_release(
+        self,
+        version: str,
+        actor_id: str,
+        note: str | None = None,
+        remote_addr: str | None = None,
+    ) -> dict[str, Any]:
+        timestamp = now_ms()
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT state FROM releases WHERE version = ?", (version,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"unknown release: {version}")
+            if row["state"] != "pending_approval":
+                raise ValueError(f"release is not pending approval: {version}")
+            self._connection.execute(
+                """
+                UPDATE releases
+                SET state = 'approved', approved_at_ms = ?, approved_by = ?, approval_note = ?
+                WHERE version = ?
+                """,
+                (timestamp, actor_id, note, version),
+            )
+            self._insert_audit_locked(
+                "admin",
+                actor_id,
+                "release_approved",
+                "release",
+                version,
+                remote_addr,
+                {"note": note},
+            )
+        return self.get_release(version) or {}
+
+    def reject_release(
+        self,
+        version: str,
+        actor_id: str,
+        note: str | None = None,
+        remote_addr: str | None = None,
+    ) -> dict[str, Any]:
+        timestamp = now_ms()
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT state FROM releases WHERE version = ?", (version,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"unknown release: {version}")
+            if row["state"] != "pending_approval":
+                raise ValueError(f"release is not pending approval: {version}")
+            self._connection.execute(
+                """
+                UPDATE releases
+                SET state = 'rejected', approved_at_ms = NULL,
+                    approved_by = NULL, approval_note = ?
+                WHERE version = ?
+                """,
+                (note, version),
+            )
+            self._insert_audit_locked(
+                "admin",
+                actor_id,
+                "release_rejected",
+                "release",
+                version,
+                remote_addr,
+                {"note": note, "at": timestamp},
+            )
+        return self.get_release(version) or {}
 
     def create_rollout(
         self,
@@ -413,8 +527,11 @@ class ControlPlaneStore:
             raise ValueError("rings must be a non-empty string list")
         if not isinstance(percentage, int) or not 0 <= percentage <= 100:
             raise ValueError("percentage must be between 0 and 100")
-        if self.get_release(release_version) is None:
+        release = self.get_release(release_version)
+        if release is None:
             raise ValueError(f"unknown release: {release_version}")
+        if release["state"] != "approved":
+            raise ValueError(f"release is not approved: {release_version}")
         timestamp = now_ms()
         rollout_id = str(uuid.uuid4())
         with self._lock, self._connection:
@@ -501,7 +618,7 @@ class ControlPlaneStore:
         if device.get("current_version") == row["release_version"]:
             return None
         release = self.get_release(row["release_version"])
-        if release is None:
+        if release is None or release["state"] != "approved":
             return None
         return {
             "rollout_id": row["rollout_id"],

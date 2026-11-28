@@ -241,11 +241,39 @@ class ControlPlaneServer:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 
             def _admin_post(self, path: str, role: str) -> None:
-                if path == "/api/v1/admin/releases" and role != "admin":
-                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "admin_role_required"})
-                    return
                 if role not in {"admin", "operator"}:
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": "operator_role_required"})
+                    return
+                if path.startswith("/api/v1/admin/releases/") and (
+                    path.endswith("/approve") or path.endswith("/reject")
+                ):
+                    if role != "admin":
+                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "admin_role_required"})
+                        return
+                    action = path.rsplit("/", 1)[-1]
+                    version = (
+                        path.removeprefix("/api/v1/admin/releases/")
+                        .removesuffix(f"/{action}")
+                    )
+                    if not version:
+                        raise ValueError("release version is required")
+                    body = self._read_json()
+                    note = body.get("note")
+                    if action == "approve":
+                        release = server.store.approve_release(
+                            version,
+                            actor_id=role,
+                            note=str(note) if note is not None else None,
+                            remote_addr=self._remote(),
+                        )
+                    else:
+                        release = server.store.reject_release(
+                            version,
+                            actor_id=role,
+                            note=str(note) if note is not None else None,
+                            remote_addr=self._remote(),
+                        )
+                    self._send_json(HTTPStatus.OK, {"release": release})
                     return
                 if path == "/api/v1/admin/devices":
                     body = self._read_json()
@@ -305,6 +333,7 @@ class ControlPlaneServer:
                         signature_verified=signature_verified,
                         remote_addr=self._remote(),
                         actor_id=role,
+                        state=("approved" if role == "admin" else "pending_approval"),
                     )
                     self._send_json(HTTPStatus.CREATED, {"release": release})
                     return

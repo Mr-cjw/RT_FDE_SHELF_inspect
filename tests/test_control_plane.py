@@ -245,22 +245,147 @@ def test_control_plane_dashboard_and_roles(tmp_path: Path) -> None:
         assert status == 201
         assert registered["device_token"]
 
+        status, submitted = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases",
+            "operator-secret",
+            {
+                "version": "1.0.0",
+                "manifest": {"version": "1.0.0"},
+                "download_url": "https://example.invalid/1.0.0.tar.gz",
+            },
+        )
+        assert status == 201
+        assert submitted["release"]["state"] == "pending_approval"
+
         with pytest.raises(urllib.error.HTTPError) as exc:
             _request(
                 "POST",
-                f"{base}/api/v1/admin/releases",
+                f"{base}/api/v1/admin/rollouts",
                 "operator-secret",
-                {"manifest": {}, "download_url": "https://example.invalid/release.tar.gz"},
+                {"release_version": "1.0.0", "rings": ["pilot"]},
             )
-        assert exc.value.code == 403
+        assert exc.value.code == 400
+
+        status, approved = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases/1.0.0/approve",
+            "admin-secret",
+            {"note": "pilot approved"},
+        )
+        assert status == 200
+        assert approved["release"]["state"] == "approved"
+
+        status, rollout = _request(
+            "POST",
+            f"{base}/api/v1/admin/rollouts",
+            "operator-secret",
+            {"release_version": "1.0.0", "rings": ["pilot"], "percentage": 100},
+        )
+        assert status == 201
+        assert rollout["rollout"]["state"] == "active"
 
         status, audit = _request(
             "GET",
-            f"{base}/api/v1/admin/audit?limit=10",
+            f"{base}/api/v1/admin/audit?limit=20",
             "viewer-secret",
         )
         assert status == 200
-        assert audit["items"][0]["actor_id"] == "operator"
+        actions = {item["action"] for item in audit["items"]}
+        assert {"device_registered", "release_submitted", "release_approved", "rollout_created"} <= actions
+        assert {"operator", "admin"} <= {item["actor_id"] for item in audit["items"]}
     finally:
         server.stop()
+        store.close()
+
+
+def test_operator_release_requires_admin_approval_and_can_be_rejected(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    server = ControlPlaneServer(
+        store,
+        "127.0.0.1",
+        0,
+        "admin-secret",
+        operator_token="operator-secret",
+    )
+    try:
+        server.start()
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        status, submitted = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases",
+            "operator-secret",
+            {
+                "version": "2.0.0",
+                "manifest": {"version": "2.0.0"},
+                "download_url": "https://example.invalid/2.0.0.tar.gz",
+            },
+        )
+        assert status == 201
+        assert submitted["release"]["state"] == "pending_approval"
+        status, rejected = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases/2.0.0/reject",
+            "admin-secret",
+            {"note": "validation failed"},
+        )
+        assert status == 200
+        assert rejected["release"]["state"] == "rejected"
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request(
+                "POST",
+                f"{base}/api/v1/admin/rollouts",
+                "operator-secret",
+                {"release_version": "2.0.0", "rings": ["pilot"]},
+            )
+        assert exc.value.code == 400
+        status, audit = _request(
+            "GET", f"{base}/api/v1/admin/audit?limit=20", "admin-secret"
+        )
+        assert status == 200
+        assert "release_rejected" in {item["action"] for item in audit["items"]}
+    finally:
+        server.stop()
+        store.close()
+
+
+def test_control_plane_schema_v2_release_is_migrated_to_approved(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old-control.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE control_schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO control_schema_meta(key, value) VALUES ('schema_version', '2');
+        CREATE TABLE releases (
+            version TEXT PRIMARY KEY,
+            manifest_json TEXT NOT NULL,
+            download_url TEXT NOT NULL,
+            signature_verified INTEGER NOT NULL,
+            published_at_ms INTEGER NOT NULL
+        );
+        INSERT INTO releases VALUES ('1.0.0', '{"version":"1.0.0"}', 'https://example/1.tar.gz', 1, 1000);
+        CREATE TABLE rollouts (
+            rollout_id TEXT PRIMARY KEY,
+            release_version TEXT NOT NULL,
+            rings_json TEXT NOT NULL,
+            state TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL
+        );
+        """
+    )
+    connection.close()
+    store = ControlPlaneStore(path)
+    try:
+        release = store.get_release("1.0.0")
+        assert release is not None
+        assert release["state"] == "approved"
+        version = store._connection.execute(
+            "SELECT value FROM control_schema_meta WHERE key = 'schema_version'"
+        ).fetchone()["value"]
+        assert version == "3"
+    finally:
         store.close()

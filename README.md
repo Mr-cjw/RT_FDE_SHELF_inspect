@@ -27,7 +27,7 @@
 | VLM 协同 | 边界与 JSON 校验已实现 | 不内置 VLM 模型，默认关闭 |
 | Docker MVP | 已实现 | 单服务、只读根文件系统、健康检查 |
 | 签名发布包校验 | 已实现并实测 | Ed25519 签名、SHA256 清单、安装器验签、路径穿越防护 |
-| 中心控制面 MVP | 已实现并单测 | 设备注册/撤销、心跳、签名版本目录、ring/百分比灰度、只读看板和三角色 token |
+| 中心控制面 MVP | 已实现并单测 | 设备注册/撤销、签名版本待审批、ring/百分比灰度、只读看板和三角色 token |
 | 设备证书生命周期 | 已实现并单测 | 本地 CA、客户端证书签发/轮换/撤销和 CRL |
 | 设备自动更新 MVP | 已实现并单测 | 控制面分配、签名包下载、安全解包、原子切换、健康钩子和失败回滚 |
 | 容器级更新 Hook | 已实现并单测 | Docker load、Compose recreate、ready 检查、env 备份和旧镜像回滚 |
@@ -235,7 +235,7 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前自动化测试共 76 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
+当前自动化测试共 78 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
 
 - 配置解析、profile 合并和 JSON Schema；
 - 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；

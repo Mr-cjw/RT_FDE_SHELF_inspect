@@ -54,7 +54,7 @@
   <h2>Devices</h2>
   <table><thead><tr><th>ID</th><th>Site</th><th>Ring</th><th>State</th><th>Version</th><th>Last seen</th></tr></thead><tbody id="devices"></tbody></table>
   <h2>Releases</h2>
-  <table><thead><tr><th>Version</th><th>Signature</th><th>Download URL</th><th>Published</th></tr></thead><tbody id="releases"></tbody></table>
+  <table><thead><tr><th>Version</th><th>State</th><th>Signature</th><th>Download URL</th><th>Submitted</th><th>Approved</th></tr></thead><tbody id="releases"></tbody></table>
   <h2>Rollouts</h2>
   <table><thead><tr><th>Release</th><th>Rings</th><th>Percentage</th><th>State</th><th>Created</th></tr></thead><tbody id="rollouts"></tbody></table>
   <h2>Audit</h2>
@@ -127,7 +127,7 @@ async function refresh() {
     }, '暂无设备');
     fillTable('releases', releases.items, item => {
       const tr = document.createElement('tr');
-      tr.append(cell(item.version), cell(item.signature_verified ? 'verified' : 'unsigned', item.signature_verified ? 'ok' : 'bad'), cell(item.download_url), cell(time(item.published_at_ms)));
+      tr.append(cell(item.version), cell(item.state, item.state === 'approved' ? 'ok' : item.state === 'rejected' ? 'bad' : ''), cell(item.signature_verified ? 'verified' : 'unsigned', item.signature_verified ? 'ok' : 'bad'), cell(item.download_url), cell(time(item.published_at_ms)), cell(item.approved_by || '-'));
       return tr;
     }, '暂无版本');
     fillTable('rollouts', rollouts.items, item => {
