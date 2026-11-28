@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 
 from shelf_inspect.ops_agent.device_certs import CertificateManagerError, DeviceCertificateManager
 from shelf_inspect.ops_agent.update_agent import DeviceUpdateAgent, UpdateAgentError
 
+from .agent import UpdateAgentRunner
 from .client import ControlPlaneClient
 from .server import ControlPlaneServer
 from .store import ControlPlaneStore
@@ -44,6 +46,24 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--download-token-env", default="")
     update.add_argument("--max-download-bytes", type=int, default=512 * 1024 * 1024)
     update.add_argument("--hook-timeout-sec", type=float, default=120.0)
+
+    agent = sub.add_parser("agent", help="run periodic update checks and apply releases")
+    agent.add_argument("--url", required=True)
+    agent.add_argument("--token-env", default="SHELF_DEVICE_TOKEN")
+    agent.add_argument("--current-version", default="0.0.0")
+    agent.add_argument("--public-key-env", default="SHELF_RELEASE_PUBLIC_KEY")
+    agent.add_argument("--state-dir", default="./data/updates")
+    agent.add_argument("--healthcheck-command", default="")
+    agent.add_argument("--rollback-command", default="")
+    agent.add_argument("--container-install-dir", default="")
+    agent.add_argument("--container-health-url", default="http://127.0.0.1:8080/readyz")
+    agent.add_argument("--download-token-env", default="")
+    agent.add_argument("--max-download-bytes", type=int, default=512 * 1024 * 1024)
+    agent.add_argument("--hook-timeout-sec", type=float, default=120.0)
+    agent.add_argument("--interval-sec", type=float, default=60.0)
+    agent.add_argument("--jitter-sec", type=float, default=5.0)
+    agent.add_argument("--max-backoff-sec", type=float, default=900.0)
+    agent.add_argument("--health-json", default='{"ready": true}')
 
     cert = sub.add_parser("cert", help="manage offline device client certificates")
     cert_sub = cert.add_subparsers(dest="cert_command", required=True)
@@ -197,6 +217,84 @@ def main(argv: list[str] | None = None) -> int:
         except (UpdateAgentError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
+    if args.command == "agent":
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        )
+        token = os.environ.get(args.token_env, "")
+        public_key = os.environ.get(args.public_key_env, "")
+        if not token or not public_key:
+            print(
+                f"error: environment variables {args.token_env} and "
+                f"{args.public_key_env} are required",
+                file=sys.stderr,
+            )
+            return 2
+        health = json.loads(args.health_json)
+        if not isinstance(health, dict):
+            print("error: --health-json must be a JSON object", file=sys.stderr)
+            return 2
+        client = ControlPlaneClient(args.url, token)
+        download_token = (
+            os.environ.get(args.download_token_env) if args.download_token_env else None
+        )
+        updater = DeviceUpdateAgent(
+            state_dir=args.state_dir,
+            public_key_path=public_key,
+            max_download_bytes=args.max_download_bytes,
+            download_token=download_token,
+            hook_timeout_sec=args.hook_timeout_sec,
+        )
+        healthcheck_command: str | list[str] = args.healthcheck_command
+        rollback_command: str | list[str] | None = args.rollback_command or None
+        if args.container_install_dir:
+            healthcheck_command = [
+                sys.executable,
+                "-m",
+                "shelf_inspect.ops_agent.container_hook",
+                "apply",
+                "--install-dir",
+                args.container_install_dir,
+                "--health-url",
+                args.container_health_url,
+                "--timeout-sec",
+                str(args.hook_timeout_sec),
+            ]
+            rollback_command = [
+                sys.executable,
+                "-m",
+                "shelf_inspect.ops_agent.container_hook",
+                "rollback",
+                "--install-dir",
+                args.container_install_dir,
+                "--health-url",
+                args.container_health_url,
+                "--timeout-sec",
+                str(args.hook_timeout_sec),
+            ]
+        if not healthcheck_command:
+            print(
+                "error: --healthcheck-command or --container-install-dir is required",
+                file=sys.stderr,
+            )
+            return 2
+        runner = UpdateAgentRunner(
+            client=client,
+            updater=updater,
+            current_version=args.current_version,
+            healthcheck_command=healthcheck_command,
+            rollback_command=rollback_command,
+            health_provider=lambda: health,
+            interval_sec=args.interval_sec,
+            jitter_sec=args.jitter_sec,
+            max_backoff_sec=args.max_backoff_sec,
+        )
+        try:
+            runner.run_forever()
+        except KeyboardInterrupt:
+            return 0
+        return 0
     if args.command == "cert":
         manager = DeviceCertificateManager(args.state_dir)
         try:

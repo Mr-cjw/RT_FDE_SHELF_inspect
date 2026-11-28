@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-CONTROL_SCHEMA_VERSION = 1
+CONTROL_SCHEMA_VERSION = 2
 
 
 def now_ms() -> int:
@@ -18,7 +18,7 @@ def now_ms() -> int:
 
 
 def _token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 class ControlPlaneStore:
@@ -71,6 +71,7 @@ class ControlPlaneStore:
                     rollout_id TEXT PRIMARY KEY,
                     release_version TEXT NOT NULL,
                     rings_json TEXT NOT NULL,
+                    percentage INTEGER NOT NULL DEFAULT 100,
                     state TEXT NOT NULL,
                     created_at_ms INTEGER NOT NULL,
                     updated_at_ms INTEGER NOT NULL,
@@ -91,6 +92,14 @@ class ControlPlaneStore:
                     ON audit_log(occurred_at_ms);
                 """
             )
+            rollout_columns = {
+                str(row["name"])
+                for row in self._connection.execute("PRAGMA table_info(rollouts)").fetchall()
+            }
+            if "percentage" not in rollout_columns:
+                self._connection.execute(
+                    "ALTER TABLE rollouts ADD COLUMN percentage INTEGER NOT NULL DEFAULT 100"
+                )
             row = self._connection.execute(
                 "SELECT value FROM control_schema_meta WHERE key = 'schema_version'"
             ).fetchone()
@@ -103,6 +112,11 @@ class ControlPlaneStore:
                 raise RuntimeError(
                     f"control-plane schema {row['value']} is newer than supported "
                     f"{CONTROL_SCHEMA_VERSION}"
+                )
+            else:
+                self._connection.execute(
+                    "UPDATE control_schema_meta SET value = ? WHERE key = 'schema_version'",
+                    (str(CONTROL_SCHEMA_VERSION),),
                 )
 
     def record_audit(
@@ -388,10 +402,13 @@ class ControlPlaneStore:
         self,
         release_version: str,
         rings: list[str],
+        percentage: int = 100,
         remote_addr: str | None = None,
     ) -> dict[str, Any]:
         if not rings or not all(isinstance(ring, str) and ring for ring in rings):
             raise ValueError("rings must be a non-empty string list")
+        if not isinstance(percentage, int) or not 0 <= percentage <= 100:
+            raise ValueError("percentage must be between 0 and 100")
         if self.get_release(release_version) is None:
             raise ValueError(f"unknown release: {release_version}")
         timestamp = now_ms()
@@ -404,10 +421,18 @@ class ControlPlaneStore:
             self._connection.execute(
                 """
                 INSERT INTO rollouts(
-                    rollout_id, release_version, rings_json, state, created_at_ms, updated_at_ms
-                ) VALUES (?, ?, ?, 'active', ?, ?)
+                    rollout_id, release_version, rings_json, percentage,
+                    state, created_at_ms, updated_at_ms
+                ) VALUES (?, ?, ?, ?, 'active', ?, ?)
                 """,
-                (rollout_id, release_version, json.dumps(sorted(set(rings))), timestamp, timestamp),
+                (
+                    rollout_id,
+                    release_version,
+                    json.dumps(sorted(set(rings))),
+                    percentage,
+                    timestamp,
+                    timestamp,
+                ),
             )
             self._insert_audit_locked(
                 "admin",
@@ -416,16 +441,34 @@ class ControlPlaneStore:
                 "rollout",
                 rollout_id,
                 remote_addr,
-                {"release_version": release_version, "rings": rings},
+                {
+                    "release_version": release_version,
+                    "rings": rings,
+                    "percentage": percentage,
+                },
             )
         return {
             "rollout_id": rollout_id,
             "release_version": release_version,
             "rings": sorted(set(rings)),
+            "percentage": percentage,
             "state": "active",
             "created_at_ms": timestamp,
             "updated_at_ms": timestamp,
         }
+
+    def list_rollouts(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM rollouts ORDER BY created_at_ms DESC LIMIT ?", (limit,)
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["rings"] = json.loads(item.pop("rings_json"))
+            item["percentage"] = int(item["percentage"])
+            result.append(item)
+        return result
 
     def get_update(self, device: dict[str, Any]) -> dict[str, Any] | None:
         with self._lock:
@@ -442,6 +485,15 @@ class ControlPlaneStore:
         rings = json.loads(row["rings_json"])
         if device["ring"] not in rings:
             return None
+        percentage = int(row["percentage"])
+        bucket = int(
+            hashlib.sha256(
+                f"{row['rollout_id']}:{device['device_id']}".encode()
+            ).hexdigest()[:8],
+            16,
+        ) % 100
+        if bucket >= percentage:
+            return None
         if device.get("current_version") == row["release_version"]:
             return None
         release = self.get_release(row["release_version"])
@@ -453,6 +505,8 @@ class ControlPlaneStore:
             "download_url": release["download_url"],
             "manifest": release["manifest"],
             "signature_verified": release["signature_verified"],
+            "rollout_percentage": percentage,
+            "device_bucket": bucket,
         }
 
     def list_audit(self, limit: int = 100) -> list[dict[str, Any]]:

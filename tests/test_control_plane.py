@@ -109,6 +109,10 @@ def test_control_plane_registration_release_rollout_and_audit(tmp_path: Path) ->
         )
         assert status == 201
         assert rollout["rollout"]["state"] == "active"
+        assert rollout["rollout"]["percentage"] == 100
+        status, rollouts = _request("GET", f"{base}/api/v1/admin/rollouts", "admin-secret")
+        assert status == 200
+        assert rollouts["items"][0]["percentage"] == 100
 
         client = ControlPlaneClient(base, device_token)
         update = client.check_update(
@@ -173,5 +177,25 @@ def test_control_plane_can_require_signed_releases(tmp_path: Path) -> None:
                 "admin-secret",
                 require_signed_releases=True,
             )
+    finally:
+        store.close()
+
+
+def test_rollout_percentage_can_hold_back_devices(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    try:
+        store.register_device("edge-003", "store-003", "Edge 3", "pilot")
+        store.add_release(
+            "2.0.0",
+            {"version": "2.0.0", "files": {}},
+            "http://example.invalid/release.tar.gz",
+            False,
+        )
+        store.create_rollout("2.0.0", ["pilot"], percentage=0)
+        device = store.get_device("edge-003") or {}
+        device["current_version"] = "1.0.0"
+        assert store.get_update(device) is None
+        store.create_rollout("2.0.0", ["pilot"], percentage=100)
+        assert store.get_update(device)["release_version"] == "2.0.0"
     finally:
         store.close()

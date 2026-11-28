@@ -81,7 +81,15 @@ curl -sS -X POST http://127.0.0.1:8090/api/v1/admin/rollouts \
   -d '{"release_version":"0.2.0","rings":["pilot"]}'
 ```
 
-新的 active rollout 会替换旧的 active rollout。当前没有百分比灰度和排期。
+新的 active rollout 会替换旧的 active rollout。`percentage` 为可选字段，
+范围 0–100；设备使用 `sha256(rollout_id:device_id)` 做稳定分桶，百分比之外
+的设备不会收到该版本。
+
+```json
+{"release_version":"0.2.0","rings":["pilot"],"percentage":10}
+```
+
+当前没有按时间窗口自动扩容的排期功能。
 
 ### 审计
 
@@ -89,6 +97,34 @@ curl -sS -X POST http://127.0.0.1:8090/api/v1/admin/rollouts \
 curl -sS "http://127.0.0.1:8090/api/v1/admin/audit?limit=100" \
   -H "Authorization: Bearer $SHELF_CONTROL_ADMIN_TOKEN"
 ```
+
+## 常驻更新 Agent
+
+```bash
+export SHELF_CONTROL_URL=http://127.0.0.1:8090
+export SHELF_DEVICE_TOKEN="<device token>"
+export SHELF_RELEASE_PUBLIC_KEY=/secure/release-public.pem
+export SHELF_CURRENT_VERSION=0.1.0
+
+shelf-control-plane agent \
+  --url "$SHELF_CONTROL_URL" \
+  --current-version "$SHELF_CURRENT_VERSION" \
+  --state-dir /opt/RT_FDE_SHELF_inspect/data/updates \
+  --container-install-dir /opt/RT_FDE_SHELF_inspect \
+  --container-health-url http://127.0.0.1:8080/readyz
+```
+
+systemd 模板位于 `deploy/systemd/shelf-update-agent.service`。环境文件示例：
+
+```bash
+SHELF_CONTROL_URL=http://control-plane:8090
+SHELF_DEVICE_TOKEN=replace-me
+SHELF_RELEASE_PUBLIC_KEY=/etc/rt-fde/release-public.pem
+SHELF_CURRENT_VERSION=0.1.0
+```
+
+Agent 会周期轮询、失败指数退避，并在设备端完成下载、验签、切换、健康检查和
+自动回滚。它需要 Docker socket 或等效 Compose 权限，应与 web API 进程隔离运行。
 
 ## 设备端检查
 

@@ -1,0 +1,23 @@
+[Unit]
+Description=RT FDE Shelf Device Update Agent
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/rt-fde/update-agent.env
+ExecStart=/usr/local/bin/shelf-control-plane agent \
+  --url ${SHELF_CONTROL_URL} \
+  --current-version ${SHELF_CURRENT_VERSION} \
+  --state-dir /opt/RT_FDE_SHELF_inspect/data/updates \
+  --container-install-dir /opt/RT_FDE_SHELF_inspect \
+  --container-health-url http://127.0.0.1:8080/readyz \
+  --interval-sec 60 \
+  --jitter-sec 10
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=180
+
+[Install]
+WantedBy=multi-user.target

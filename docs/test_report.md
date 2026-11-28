@@ -5,9 +5,9 @@
 
 ## 2026-11-28 Sprint 5B 控制面与设备更新执行记录
 
-- 测试收集：`69 tests`
-- 全部测试覆盖通过：68 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`67 passed, 2 skipped`
+- 测试收集：`73 tests`
+- 全部测试覆盖通过：72 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`71 passed, 2 skipped`
 - 控制面：
   - 管理端注册设备并发放一次性 device token
   - token 哈希落库，不保存明文
@@ -27,6 +27,14 @@
   - `.env` image/config/weights 原子更新
   - Docker Compose force-recreate
   - 健康检查、环境备份和旧版本回滚
+- 常驻更新 agent：
+  - 周期轮询和 stop event
+  - 成功周期重置 backoff
+  - 失败指数退避
+  - 健康状态心跳和更新后版本回报
+- 灰度：
+  - ring + stable hash 百分比分桶
+  - percentage=0 不分配，100 全量分配
 - 设备证书：
   - 本地 CA 初始化
   - clientAuth 证书签发

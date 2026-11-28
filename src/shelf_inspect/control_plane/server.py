@@ -176,6 +176,9 @@ class ControlPlaneServer:
                 if path == "/api/v1/admin/releases":
                     self._send_json(HTTPStatus.OK, {"items": server.store.list_releases()})
                     return
+                if path == "/api/v1/admin/rollouts":
+                    self._send_json(HTTPStatus.OK, {"items": server.store.list_rollouts()})
+                    return
                 if path == "/api/v1/admin/audit":
                     try:
                         limit = int(query.get("limit", ["100"])[0])
@@ -251,9 +254,11 @@ class ControlPlaneServer:
                     rings = body.get("rings")
                     if not isinstance(rings, list):
                         raise ValueError("rings must be a list")
+                    percentage = int(body.get("percentage", 100))
                     rollout = server.store.create_rollout(
                         release_version=str(body["release_version"]),
                         rings=[str(ring) for ring in rings],
+                        percentage=percentage,
                         remote_addr=self._remote(),
                     )
                     self._send_json(HTTPStatus.CREATED, {"rollout": rollout})
