@@ -235,8 +235,9 @@ class DeviceUpdateAgent:
                 healthcheck=healthcheck,
             )
         except Exception as exc:
+            rollback_failed = False
             if previous is not None and rollback_command:
-                _run_hook(
+                rollback_failed = not _run_hook(
                     rollback_command,
                     previous,
                     previous_version or "unknown",
@@ -249,6 +250,10 @@ class DeviceUpdateAgent:
                     os.replace(release_dir, failed)
                 except OSError:
                     pass
+            if rollback_failed:
+                raise UpdateAgentError(
+                    f"release activation failed and rollback failed: {exc}"
+                ) from exc
             raise UpdateAgentError(f"release activation failed and was rolled back: {exc}") from exc
 
         state = {

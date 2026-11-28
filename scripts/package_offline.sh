@@ -23,6 +23,8 @@ cp -a \
   "$ROOT/scripts/healthcheck.sh" \
   "$ROOT/scripts/export_logs.sh" \
   "$ROOT/scripts/backup.sh" \
+  "$ROOT/scripts/export_yolo_onnx.py" \
+  "$ROOT/scripts/rehearse_compose_update.py" \
   "$WORK/scripts/"
 cp -a \
   "$ROOT/README.md" \

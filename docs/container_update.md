@@ -71,3 +71,24 @@ python -m shelf_inspect.ops_agent.container_hook rollback \
 ```
 
 hook 恢复 `.update-backup.env` 并重新拉起旧版本容器。
+
+
+## 自动化升级/回滚演练
+
+需要 Docker Engine 和 Docker Compose Plugin。脚本会构建真实镜像、生成签名 release、
+启动临时 HTTP 下载源和 Compose 服务，然后执行一次健康升级和一次故障回滚：
+
+```bash
+PYTHONPATH=src python3 scripts/rehearse_compose_update.py
+```
+
+演练内容：
+
+1. 启动旧版本并等待 `/readyz`；
+2. 通过 `DeviceUpdateAgent` 下载、验签、解包并切换到健康版本；
+3. 发布一个 API 端口错误的版本，触发健康检查失败；
+4. 自动恢复旧 `current`、旧 `.env` 镜像和旧 Compose 服务；
+5. 校验回滚后的 config hash，并清理临时 Compose 项目。
+
+当前本地记录：健康升级约 2.0 秒；故障注入到自动恢复约 30.0 秒（含 25 秒健康等待）。
+该结果只证明软件更新链路，不代表目标硬件的升级 SLA。

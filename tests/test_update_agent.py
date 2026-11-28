@@ -143,6 +143,39 @@ def test_update_agent_rolls_back_failed_healthcheck(tmp_path: Path) -> None:
         server.server_close()
 
 
+def test_update_agent_reports_rollback_command_failure(tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
+    private_key, public_key = _keys(tmp_path)
+    serving = tmp_path / "serving"
+    first_manifest, first_archive = _release_tar(tmp_path, "1.0.0", private_key, serving)
+    second_manifest, second_archive = _release_tar(tmp_path, "2.0.0", private_key, serving)
+    server, base = _server(serving)
+    try:
+        agent = DeviceUpdateAgent(tmp_path / "updates", public_key, timeout_sec=5)
+        first = agent.apply(
+            {
+                "release_version": "1.0.0",
+                "download_url": f"{base}/{first_archive}",
+                "manifest": first_manifest,
+            },
+            healthcheck_command=["/bin/true"],
+        )
+        with pytest.raises(UpdateAgentError, match="rollback failed"):
+            agent.apply(
+                {
+                    "release_version": "2.0.0",
+                    "download_url": f"{base}/{second_archive}",
+                    "manifest": second_manifest,
+                },
+                healthcheck_command=["/bin/false"],
+                rollback_command=["/bin/false"],
+            )
+        assert (tmp_path / "updates" / "current").resolve() == first.release_dir
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_update_agent_rejects_archive_path_traversal(tmp_path: Path) -> None:
     pytest.importorskip("cryptography")
     private_key, public_key = _keys(tmp_path)

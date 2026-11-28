@@ -3,11 +3,24 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
+## 2026-11-28 真实 Compose 升级与自动回滚演练
+
+- 环境：Docker Engine + Docker Compose v5.8.1，本机 x86_64
+- 方式：`scripts/rehearse_compose_update.py` 构建真实镜像、生成 Ed25519 签名 release、
+  启动本地 HTTP 下载源和 Compose 服务，再通过 `DeviceUpdateAgent` 完成更新
+- 健康升级：`0.1.1-rehearsal` 约 `1981 ms` 切换并恢复 `/readyz`
+- 故障注入：`0.1.2-rehearsal` 使用错误 API 端口，健康检查失败
+- 自动回滚：故障注入到旧版本恢复约 `29977 ms`，包含配置的 25 秒健康等待窗口
+- 回滚后 `current` 指向健康版本，`.env` 镜像 tag 恢复，`/readyz` config hash 与升级前一致
+- 回滚命令失败会明确报错，不再把“回滚失败”误报成“已回滚”
+- 签名离线包重新生成并验证：160 MiB，53 个文件 SHA256 通过，Ed25519 验签通过
+- 结论：验证了软件级容器更新和恢复链路；不计入目标硬件升级 SLA，也未验证数据库迁移失败场景
+
 ## 2026-11-28 Sprint 5 控制面与设备更新执行记录
 
-- 测试收集：`89 tests`
-- 全部测试覆盖通过：88 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
-- 本机 Python 3.14：`87 passed, 2 skipped`
+- 测试收集：`90 tests`
+- 全部测试覆盖通过：89 项 broker/本地测试 + 1 项 ONNX Runtime 契约测试（分环境执行）
+- 本机 Python 3.14：`88 passed, 2 skipped`
 - 控制面：
   - 管理端只读看板
   - admin/operator/viewer 三角色 token
@@ -58,7 +71,7 @@
   - 撤销后 CRL 包含新 serial
   - 容器内 `cert init-ca/issue/status/revoke` 通过
 - Ruff：通过
-- 待补：控制面包自动下载/安装、证书在线续期、管理 UI 和 SSO/RBAC
+- 待补：证书在线续期、SSO/细粒度 RBAC、目标硬件验收
 
 ## 2026-11-28 Sprint 5 自动化执行记录
 
@@ -170,7 +183,7 @@
 | 多路并发 | 2/4/8 路，记录降帧与丢弃策略 | 待测 |
 | 持续稳定性 | 连续 8 小时/24 小时，无 OOM、磁盘打满 | 待测 |
 | VLM 延迟 | 模型版本、图片分辨率、输出 token 数、是否冷启动 | 待测 |
-| 升级回滚 | 失败注入、恢复时间、数据完整性 | 待测 |
+| 目标硬件升级回滚 | 失败注入、恢复时间、数据完整性 | 软件 Compose 演练已通过，目标硬件待测 |
 
 ## 测试环境模板
 
