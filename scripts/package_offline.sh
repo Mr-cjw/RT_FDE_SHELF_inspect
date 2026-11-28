@@ -14,10 +14,16 @@ docker save "$IMAGE" -o "$WORK/images/rt-fde-shelf-inspect-$VERSION.tar"
 cp -a "$ROOT/weights/." "$WORK/weights/"
 printf 'SHELF_IMAGE_TAG=%s\n' "$VERSION" > "$WORK/release.env"
 cp -a "$ROOT/config/." "$WORK/config/"
-cp -a "$ROOT/docker/docker-compose.yml" "$WORK/docker/"
+cp -a "$ROOT/docker/." "$WORK/docker/"
 cp -a "$ROOT/docs/." "$WORK/docs/"
-cp -a "$ROOT/scripts/." "$WORK/scripts/"
-cp -a "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$ROOT/.env.example" "$WORK/"
+cp -a \
+  "$ROOT/scripts/preflight.sh" \
+  "$ROOT/scripts/install_offline.sh" \
+  "$ROOT/scripts/healthcheck.sh" \
+  "$ROOT/scripts/export_logs.sh" \
+  "$ROOT/scripts/backup.sh" \
+  "$WORK/scripts/"
+cp -a "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$ROOT/.env.example" "$ROOT/requirements-runtime.txt" "$WORK/"
 (
   cd "$WORK"
   find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS

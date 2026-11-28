@@ -5,6 +5,13 @@
   "disk_threshold": 0.9,
   "high_priority_queue_size": 64,
   "low_priority_queue_size": 16,
-  "high_priority_tasks": ["yolo_detect"],
-  "low_priority_tasks": ["vlm_report", "hard_sample_filter"]
+  "high_priority_tasks": [
+    "yolo_detect"
+  ],
+  "low_priority_tasks": [
+    "vlm_report",
+    "hard_sample_filter"
+  ],
+  "camera_queue_size": 2,
+  "resource_probe_interval_ms": 1000
 }

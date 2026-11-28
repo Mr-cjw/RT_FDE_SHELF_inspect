@@ -8,5 +8,8 @@
   "password_env": "SHELF_MQTT_PASSWORD",
   "topic_prefix": "shelf/demo-store-001",
   "qos": 1,
-  "publish_timeout_ms": 3000
+  "publish_timeout_ms": 3000,
+  "outbox_ttl_ms": 600000,
+  "summary_topic": "shelf/demo-store-001/summary",
+  "outbox_retention_ms": 604800000
 }

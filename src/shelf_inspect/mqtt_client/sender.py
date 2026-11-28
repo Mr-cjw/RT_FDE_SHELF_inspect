@@ -57,17 +57,39 @@ class PahoMqttSender:
     def close(self) -> None:
         with self._lock:
             if self.client is not None:
-                self.client.loop_stop()
                 self.client.disconnect()
+                self.client.loop_stop()
                 self.client = None
 
 
 class OutboxWorker:
-    def __init__(self, store: SqliteStore, sender: MessageSender) -> None:
+    def __init__(
+        self,
+        store: SqliteStore,
+        sender: MessageSender,
+        site_id: str | None = None,
+        summary_topic: str | None = None,
+        ttl_ms: int | None = None,
+        retention_ms: int | None = None,
+    ) -> None:
         self.store = store
         self.sender = sender
+        self.site_id = site_id
+        self.summary_topic = summary_topic
+        self.ttl_ms = ttl_ms
+        self.retention_ms = retention_ms
 
     def process_once(self, now_ms: int, limit: int = 50) -> int:
+        if self.retention_ms:
+            self.store.prune_outbox(now_ms, self.retention_ms)
+        if self.site_id and self.summary_topic and self.ttl_ms:
+            self.store.coalesce_outbox(
+                now_ms=now_ms,
+                ttl_ms=self.ttl_ms,
+                site_id=self.site_id,
+                summary_topic=self.summary_topic,
+                limit=max(limit, 500),
+            )
         sent = 0
         for row in self.store.pending_outbox(now_ms=now_ms, limit=limit):
             try:

@@ -15,6 +15,7 @@ class ServiceStatus:
         self.frames = 0
         self.events = 0
         self.cameras: dict[str, dict[str, Any]] = {}
+        self.resources: dict[str, Any] = {}
         self.started_at_ms = int(time.time() * 1000)
 
     def mark_ready(self) -> None:
@@ -27,10 +28,14 @@ class ServiceStatus:
             self.backend_ready = False
             self.backend_error = error
 
-    def mark_frame(self) -> None:
+    def mark_frame(self, camera_id: str | None = None) -> None:
         with self._lock:
             self.frames += 1
             self.last_frame_at_ms = int(time.time() * 1000)
+            if camera_id is not None:
+                camera = dict(self.cameras.get(camera_id, {}))
+                camera["frames_inferred"] = int(camera.get("frames_inferred", 0)) + 1
+                self.cameras[camera_id] = camera
 
     def mark_events(self, count: int) -> None:
         with self._lock:
@@ -38,7 +43,13 @@ class ServiceStatus:
 
     def update_camera(self, camera_id: str, health: dict[str, Any]) -> None:
         with self._lock:
-            self.cameras[camera_id] = dict(health)
+            camera = dict(self.cameras.get(camera_id, {}))
+            camera.update(health)
+            self.cameras[camera_id] = camera
+
+    def update_resources(self, resources: dict[str, Any]) -> None:
+        with self._lock:
+            self.resources = dict(resources)
 
     def snapshot(self) -> dict[str, Any]:
         now = int(time.time() * 1000)
@@ -63,5 +74,6 @@ class ServiceStatus:
                 "frames": self.frames,
                 "events": self.events,
                 "cameras": cameras,
+                "resources": dict(self.resources),
                 "uptime_ms": now - self.started_at_ms,
             }

@@ -50,12 +50,22 @@
 
 当前实现是准入控制，不是硬件抢占。高优先级检测调用始终可提交；低优先级任务在 NPU、内存、磁盘或队列阈值超限时被拒绝。
 
+| 字段 | 说明 |
+|---|---|
+| `camera_queue_size` | 每路摄像头最新帧队列上限；超限丢弃最旧帧 |
+| `resource_probe_interval_ms` | 资源探针刷新周期 |
+| `high_priority_queue_size` | 高优先级任务预留上限 |
+| `low_priority_queue_size` | 低优先级任务队列上限 |
+
 `npu_util=null` 表示运行时没有可用的 NPU 负载探针。当前不伪造该指标，接入厂商 API 后才能做真实 NPU 阈值控制。
 
 ## mqtt_config.json
 
 - 默认关闭；
 - `username_env`/`password_env` 从环境变量读取；
+- `outbox_ttl_ms`：超过 TTL 的事件不再逐条补发，而是合并成一条状态摘要；
+- `summary_topic`：离线摘要发布主题；
+- `outbox_retention_ms`：已发送和已过期 outbox 记录的保留周期；
 - 事件先进入 SQLite outbox，连接成功后才标记已发送；
 - 当前实现尚未配置 TLS/mTLS，不能作为公网 MQTT 客户端直接部署。
 

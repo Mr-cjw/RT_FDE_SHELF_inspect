@@ -126,10 +126,25 @@ shelf-inspect check --profile ascend310b --load-backend
 - SQLite 文件位于 `data/shelf.sqlite3`；
 - 告警截图位于 `data/screenshots/`，并登记到 SQLite，超过 TTL 或配额后清理；
 - `/readyz` 中每台摄像头有 `connected`、`reconnects` 和 `last_error`；
-- MQTT 关闭时 outbox 会累积但不会丢事件；
+- MQTT 关闭时 outbox 会累积但不会丢事件；启用 MQTT 后过期事件按 TTL 合并为摘要；
+- `/readyz` 的 resources 节提供内存、磁盘、队列深度等运行指标；
 - 日志中的 `config_hash`、`model_version` 与发布记录一致。
 
-## 10. 浸泡测试
+## 10. MQTT 联调
+
+```bash
+docker run -d --name shelf-mqtt -p 127.0.0.1:1883:1883 \
+  -v "$PWD/docker/mosquitto-test.conf:/mosquitto/config/mosquitto.conf:ro" \
+  eclipse-mosquitto:2
+SHELF_MQTT_TEST_HOST=127.0.0.1 SHELF_MQTT_TEST_PORT=1883 \
+  PYTHONPATH=src python3 -m pytest -q tests/integration/test_mqtt_broker.py
+```
+
+该配置只用于测试，启用匿名访问，禁止用于门店生产环境。生产需要独立账号、ACL
+和 TLS/mTLS。`outbox_ttl_ms` 控制超过多长时间的事件合并为状态摘要；
+`outbox_retention_ms` 控制已发送/已过期记录保留时间。
+
+## 11. 浸泡测试
 
 ```bash
 # Mock 软件稳定性测试

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -9,7 +10,7 @@ from typing import Any
 
 from shelf_inspect.models import AlarmEvent, AlarmEventType, ImageAsset
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class SqliteStore:
@@ -72,7 +73,9 @@ class SqliteStore:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     next_attempt_at_ms INTEGER NOT NULL,
                     sent_at_ms INTEGER,
-                    last_error TEXT
+                    last_error TEXT,
+                    expired_at_ms INTEGER,
+                    expire_reason TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_outbox_pending
                     ON outbox(sent_at_ms, next_attempt_at_ms, created_at_ms);
@@ -86,6 +89,14 @@ class SqliteStore:
                 );
                 """
             )
+            outbox_columns = {
+                str(row["name"])
+                for row in self._connection.execute("PRAGMA table_info(outbox)").fetchall()
+            }
+            if "expired_at_ms" not in outbox_columns:
+                self._connection.execute("ALTER TABLE outbox ADD COLUMN expired_at_ms INTEGER")
+            if "expire_reason" not in outbox_columns:
+                self._connection.execute("ALTER TABLE outbox ADD COLUMN expire_reason TEXT")
             row = self._connection.execute(
                 "SELECT value FROM schema_meta WHERE key = 'schema_version'"
             ).fetchone()
@@ -97,6 +108,11 @@ class SqliteStore:
             elif int(row["value"]) > SCHEMA_VERSION:
                 raise RuntimeError(
                     f"database schema {row['value']} is newer than supported {SCHEMA_VERSION}"
+                )
+            else:
+                self._connection.execute(
+                    "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'",
+                    (str(SCHEMA_VERSION),),
                 )
 
     def record_event(
@@ -207,15 +223,116 @@ class SqliteStore:
             return list(
                 self._connection.execute(
                     """
-                    SELECT event_id, topic, payload_json, attempts
+                    SELECT event_id, topic, payload_json, created_at_ms, attempts
                     FROM outbox
-                    WHERE sent_at_ms IS NULL AND next_attempt_at_ms <= ?
+                    WHERE sent_at_ms IS NULL
+                      AND expired_at_ms IS NULL
+                      AND next_attempt_at_ms <= ?
                     ORDER BY created_at_ms ASC
                     LIMIT ?
                     """,
                     (now_ms, limit),
                 ).fetchall()
             )
+
+    def coalesce_outbox(
+        self,
+        now_ms: int,
+        ttl_ms: int,
+        site_id: str,
+        summary_topic: str,
+        limit: int = 500,
+    ) -> str | None:
+        """Replace TTL-expired alert events with one state summary event."""
+        if ttl_ms <= 0 or not summary_topic:
+            return None
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT event_id, topic, payload_json, created_at_ms
+                FROM outbox
+                WHERE sent_at_ms IS NULL AND expired_at_ms IS NULL
+                ORDER BY created_at_ms ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            expired: list[dict[str, Any]] = []
+            for row in rows:
+                try:
+                    payload = json.loads(str(row["payload_json"]))
+                except json.JSONDecodeError:
+                    continue
+                if payload.get("event_type") == "offline_summary":
+                    continue
+                if now_ms - int(row["created_at_ms"]) <= ttl_ms:
+                    continue
+                expired.append({"event_id": str(row["event_id"]), "payload": payload})
+            if not expired:
+                return None
+
+            latest_by_roi: dict[tuple[str, str], dict[str, Any]] = {}
+            for item in expired:
+                payload = item["payload"]
+                key = (str(payload.get("camera_id", "")), str(payload.get("roi_id", "")))
+                current = latest_by_roi.get(key)
+                if current is None or int(payload.get("occurred_at_ms", 0)) >= int(
+                    current.get("occurred_at_ms", 0)
+                ):
+                    latest_by_roi[key] = payload
+
+            event_ids = sorted(item["event_id"] for item in expired)
+            summary_id = "summary-" + hashlib.sha256(
+                "|".join(event_ids).encode("utf-8")
+            ).hexdigest()[:32]
+            summary_payload = {
+                "schema_version": "1.0",
+                "site_id": site_id,
+                "event_type": "offline_summary",
+                "summary_id": summary_id,
+                "generated_at_ms": now_ms,
+                "expired_event_count": len(expired),
+                "items": list(latest_by_roi.values()),
+            }
+            serialized = json.dumps(summary_payload, ensure_ascii=False, separators=(",", ":"))
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._connection.execute(
+                    """
+                    INSERT OR IGNORE INTO outbox(
+                        event_id, topic, payload_json, created_at_ms,
+                        attempts, next_attempt_at_ms
+                    ) VALUES (?, ?, ?, ?, 0, ?)
+                    """,
+                    (summary_id, summary_topic, serialized, now_ms, now_ms),
+                )
+                placeholders = ",".join("?" for _ in event_ids)
+                self._connection.execute(
+                    f"""
+                    UPDATE outbox
+                    SET expired_at_ms = ?, expire_reason = 'ttl_expired'
+                    WHERE event_id IN ({placeholders})
+                    """,
+                    [now_ms, *event_ids],
+                )
+                self._connection.execute("COMMIT")
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+            return summary_id
+
+    def prune_outbox(self, now_ms: int, retention_ms: int) -> int:
+        cutoff = now_ms - retention_ms
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                """
+                DELETE FROM outbox
+                WHERE (sent_at_ms IS NOT NULL AND sent_at_ms < ?)
+                   OR (expired_at_ms IS NOT NULL AND expired_at_ms < ?)
+                """,
+                (cutoff, cutoff),
+            )
+            return int(cursor.rowcount)
 
     def mark_sent(self, event_id: str, sent_at_ms: int) -> None:
         with self._lock, self._connection:
@@ -268,7 +385,7 @@ class SqliteStore:
         with self._lock:
             incidents = self._connection.execute("SELECT COUNT(*) AS n FROM incidents").fetchone()["n"]
             pending = self._connection.execute(
-                "SELECT COUNT(*) AS n FROM outbox WHERE sent_at_ms IS NULL"
+                "SELECT COUNT(*) AS n FROM outbox WHERE sent_at_ms IS NULL AND expired_at_ms IS NULL"
             ).fetchone()["n"]
             images = self._connection.execute("SELECT COUNT(*) AS n FROM images").fetchone()["n"]
         return {

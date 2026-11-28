@@ -23,6 +23,7 @@ dev = [
   "opencv-python-headless>=4.9",
   "onnx>=1.16",
   "onnxruntime>=1.18",
+  "paho-mqtt>=2.1",
 ]
 mqtt = ["paho-mqtt>=2.1"]
 onnx = ["numpy>=1.26", "opencv-python-headless>=4.9", "onnxruntime>=1.18"]

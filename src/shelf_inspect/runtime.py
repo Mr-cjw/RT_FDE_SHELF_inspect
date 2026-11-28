@@ -10,10 +10,13 @@ from typing import Any
 
 from shelf_inspect.api.server import ApiServer
 from shelf_inspect.capture.sources import create_source
+from shelf_inspect.capture.worker import CameraWorker
+from shelf_inspect.common.resources import probe_resources
 from shelf_inspect.config import ConfigBundle
 from shelf_inspect.detector.pipeline import InspectionPipeline
 from shelf_inspect.infer_backend.factory import get_engine
 from shelf_inspect.mqtt_client.sender import OutboxWorker, PahoMqttSender
+from shelf_inspect.scheduler.frames import LatestFrameQueue, RoundRobinFrameSelector
 from shelf_inspect.status import ServiceStatus
 from shelf_inspect.storage.sqlite_store import SqliteStore
 
@@ -43,7 +46,8 @@ def run_service(
     mqtt_sender: PahoMqttSender | None = None
     outbox_thread: threading.Thread | None = None
     outbox_stop = threading.Event()
-    sources = []
+    workers: list[CameraWorker] = []
+    queues: list[tuple[str, LatestFrameQueue]] = []
 
     def status_provider() -> dict[str, Any]:
         body = status.snapshot()
@@ -73,11 +77,23 @@ def run_service(
                 )
             except Exception:
                 logger.exception("startup screenshot pruning failed")
+
         for camera in bundle.cameras:
-            if camera.enabled:
-                source = create_source(camera)
-                sources.append(source)
-                status.update_camera(camera.id, source.health())
+            if not camera.enabled:
+                continue
+            source = create_source(camera)
+            frame_queue = LatestFrameQueue(bundle.scheduler.camera_queue_size)
+            worker = CameraWorker(
+                camera=camera,
+                source=source,
+                queue=frame_queue,
+                stop_event=stop,
+                on_health=status.update_camera,
+            )
+            workers.append(worker)
+            queues.append((camera.id, frame_queue))
+            status.update_camera(camera.id, source.health())
+            worker.start()
 
         token = os.environ.get(bundle.app.api.token_env) or None
         api = ApiServer(
@@ -94,11 +110,21 @@ def run_service(
             # Do not couple detection startup to broker availability. The
             # sender reconnects lazily and failed publishes stay in outbox.
             mqtt_sender = PahoMqttSender(bundle.mqtt)
-            outbox_worker = OutboxWorker(store, mqtt_sender)
+            outbox_worker = OutboxWorker(
+                store,
+                mqtt_sender,
+                site_id=bundle.app.site_id,
+                summary_topic=bundle.mqtt.summary_topic,
+                ttl_ms=bundle.mqtt.outbox_ttl_ms,
+                retention_ms=bundle.mqtt.outbox_retention_ms,
+            )
 
             def outbox_loop() -> None:
                 while not outbox_stop.wait(bundle.app.runtime.outbox_interval_ms / 1000):
-                    outbox_worker.process_once(int(time.time() * 1000))
+                    try:
+                        outbox_worker.process_once(int(time.time() * 1000))
+                    except Exception:
+                        logger.exception("outbox processing failed")
 
             outbox_thread = threading.Thread(
                 target=outbox_loop,
@@ -108,32 +134,46 @@ def run_service(
             outbox_thread.start()
 
         deadline = time.monotonic() + duration_sec if duration_sec is not None else None
+        next_resource_probe = 0.0
+        selector = RoundRobinFrameSelector(queues)
         while not stop.is_set():
-            if deadline is not None and time.monotonic() >= deadline:
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
                 break
-            for source in sources:
-                frame = source.read()
-                try:
-                    status.update_camera(source.camera_id, source.health())
-                except Exception as exc:
-                    status.update_camera(
-                        source.camera_id,
-                        {"connected": False, "last_error": str(exc)},
-                    )
-                if frame is None:
-                    continue
-                try:
-                    detections = engine.infer(frame)
-                    events = pipeline.process_frame(frame, detections)
-                    status.mark_frame()
-                    if events:
-                        status.mark_events(len(events))
-                except Exception as exc:
-                    status.mark_backend_error(str(exc))
-                if stop.wait(0.2):
-                    break
+            if now >= next_resource_probe:
+                queue_depth = sum(queue.metrics().depth for _, queue in queues)
+                queue_limit = sum(queue.maxsize for _, queue in queues)
+                snapshot = probe_resources(bundle.app.data_dir, queue_size=queue_depth)
+                status.update_resources(
+                    {
+                        "npu_util": snapshot.npu_util,
+                        "memory_util": round(snapshot.memory_util, 6),
+                        "disk_util": round(snapshot.disk_util, 6),
+                        "queue_depth": queue_depth,
+                        "queue_limit": queue_limit,
+                        "probed_at_ms": int(time.time() * 1000),
+                    }
+                )
+                next_resource_probe = now + bundle.scheduler.resource_probe_interval_ms / 1000
+
+            frame = selector.next_frame()
+            if frame is None:
+                stop.wait(0.01)
+                continue
+
+            try:
+                detections = engine.infer(frame)
+                events = pipeline.process_frame(frame, detections)
+                status.mark_ready()
+                status.mark_frame(frame.camera_id)
+                if events:
+                    status.mark_events(len(events))
+            except Exception as exc:
+                status.mark_backend_error(str(exc))
+                logger.exception("inference/pipeline failed: %s", frame.camera_id)
         return 0
     finally:
+        stop.set()
         outbox_stop.set()
         if outbox_thread is not None:
             outbox_thread.join(timeout=5)
@@ -141,8 +181,10 @@ def run_service(
             mqtt_sender.close()
         if api is not None:
             api.stop()
-        for source in sources:
-            source.close()
+        for worker in workers:
+            worker.join(timeout=5)
+            if worker.is_alive():
+                worker.source.close()
         engine.release()
         store.close()
         for signum, handler in previous_handlers.items():

@@ -71,8 +71,11 @@ class MqttConfig:
     username: str | None
     password: str | None
     topic_prefix: str
+    summary_topic: str
     qos: int
     publish_timeout_ms: int
+    outbox_ttl_ms: int
+    outbox_retention_ms: int
 
 
 @dataclass(frozen=True)
@@ -113,6 +116,8 @@ class SchedulerConfig:
     disk_threshold: float
     high_priority_queue_size: int
     low_priority_queue_size: int
+    camera_queue_size: int
+    resource_probe_interval_ms: int
     high_priority_tasks: tuple[str, ...]
     low_priority_tasks: tuple[str, ...]
 
@@ -446,18 +451,29 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
             scheduler_raw.get("low_priority_queue_size", 16),
             "scheduler_config.low_priority_queue_size",
         ),
+        camera_queue_size=_positive_int(
+            scheduler_raw.get("camera_queue_size", 2),
+            "scheduler_config.camera_queue_size",
+        ),
+        resource_probe_interval_ms=_positive_int(
+            scheduler_raw.get("resource_probe_interval_ms", 1000),
+            "scheduler_config.resource_probe_interval_ms",
+        ),
         high_priority_tasks=tuple(scheduler_raw.get("high_priority_tasks", ["yolo_detect"])),
         low_priority_tasks=tuple(
             scheduler_raw.get("low_priority_tasks", ["vlm_report", "hard_sample_filter"])
         ),
     )
 
+    site_id = str(_require(app_raw, "site_id", "app_config"))
     username = mqtt_raw.get("username")
     if username is None and mqtt_raw.get("username_env"):
         username = os.environ.get(str(mqtt_raw["username_env"]))
     password = mqtt_raw.get("password")
     if password is None and mqtt_raw.get("password_env"):
         password = os.environ.get(str(mqtt_raw["password_env"]))
+    topic_prefix = str(mqtt_raw.get("topic_prefix", f"shelf/{site_id}"))
+    summary_topic = str(mqtt_raw.get("summary_topic") or f"{topic_prefix}/summary")
     mqtt = MqttConfig(
         enabled=bool(_require(mqtt_raw, "enabled", "mqtt_config")),
         host=str(_require(mqtt_raw, "host", "mqtt_config")),
@@ -465,12 +481,18 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
         client_id=str(_require(mqtt_raw, "client_id", "mqtt_config")),
         username=username,
         password=password,
-        topic_prefix=str(
-            mqtt_raw.get("topic_prefix", f"shelf/{app_raw.get('site_id', 'site')}")
-        ),
+        topic_prefix=topic_prefix,
+        summary_topic=summary_topic,
         qos=int(mqtt_raw.get("qos", 1)),
         publish_timeout_ms=_positive_int(
             mqtt_raw.get("publish_timeout_ms", 3000), "mqtt.publish_timeout_ms"
+        ),
+        outbox_ttl_ms=_positive_int(
+            mqtt_raw.get("outbox_ttl_ms", 600000), "mqtt.outbox_ttl_ms"
+        ),
+        outbox_retention_ms=_positive_int(
+            mqtt_raw.get("outbox_retention_ms", 604800000),
+            "mqtt.outbox_retention_ms",
         ),
     )
     if mqtt.qos not in {0, 1, 2}:
@@ -504,7 +526,7 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
     return ConfigBundle(
         root_dir=root_dir,
         app=AppConfig(
-            site_id=str(_require(app_raw, "site_id", "app_config")),
+            site_id=site_id,
             data_dir=data_dir,
             api=ApiConfig(
                 host=str(api_raw.get("host", "127.0.0.1")),

@@ -20,6 +20,11 @@ def test_default_config_loads(config_dir: Path) -> None:
     assert policy.recover_ms == 3000
     assert bundle.app.screenshot.enabled is True
     assert bundle.app.screenshot.jpeg_quality == 85
+    assert bundle.scheduler.camera_queue_size == 2
+    assert bundle.scheduler.resource_probe_interval_ms == 1000
+    assert bundle.mqtt.summary_topic.endswith("/summary")
+    assert bundle.mqtt.outbox_ttl_ms == 600000
+    assert bundle.mqtt.outbox_retention_ms == 604800000
     assert len(bundle.config_hash) == 16
 
 

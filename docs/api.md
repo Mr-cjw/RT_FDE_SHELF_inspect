@@ -24,7 +24,7 @@ Authorization: Bearer <token>
     "incidents": 1,
     "outbox_pending": 2,
     "images": 0,
-    "schema_version": 1
+    "schema_version": 2
   }
 }
 ```
@@ -41,10 +41,20 @@ Authorization: Bearer <token>
     "cam-01": {
       "connected": true,
       "frames": 120,
+      "frames_inferred": 118,
+      "frames_dropped": 2,
+      "queue_depth": 0,
       "reconnects": 1,
       "last_error": null,
       "last_frame_at_ms": 1795770813123
     }
+  },
+  "resources": {
+    "npu_util": null,
+    "memory_util": 0.42,
+    "disk_util": 0.31,
+    "queue_depth": 0,
+    "queue_limit": 2
   }
 }
 ```

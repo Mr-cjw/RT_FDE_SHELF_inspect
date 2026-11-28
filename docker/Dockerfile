@@ -1,6 +1,5 @@
 FROM python:3.12-slim-bookworm
 
-ARG INSTALL_EXTRAS=onnx,mqtt,crypto
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -9,13 +8,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+COPY requirements-runtime.txt ./
+RUN pip install -r requirements-runtime.txt
+
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN if [ -n "$INSTALL_EXTRAS" ]; then \
-        pip install ".[$INSTALL_EXTRAS]"; \
-    else \
-        pip install .; \
-    fi
+RUN pip install --no-deps .
 
 COPY config ./config
 RUN useradd --create-home --uid 10001 shelf \

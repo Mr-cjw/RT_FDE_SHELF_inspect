@@ -31,7 +31,7 @@ for item in config docker docs scripts weights; do
     fi
   fi
 done
-for file in README.md LICENSE THIRD_PARTY_NOTICES.md .env.example; do
+for file in README.md LICENSE THIRD_PARTY_NOTICES.md .env.example requirements-runtime.txt; do
   if [ -f "$WORK/$file" ]; then
     cp -a "$WORK/$file" "$INSTALL_DIR/$file"
   fi

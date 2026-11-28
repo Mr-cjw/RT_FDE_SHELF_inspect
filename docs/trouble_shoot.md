@@ -32,12 +32,17 @@
 
 ```bash
 sqlite3 data/shelf.sqlite3 \
-  "select count(*), min(created_at_ms), max(attempts) from outbox where sent_at_ms is null;"
+  "select count(*), min(created_at_ms), max(attempts) from outbox where sent_at_ms is null and expired_at_ms is null;"
+sqlite3 data/shelf.sqlite3 \
+  "select count(*), expire_reason from outbox where expired_at_ms is not null group by expire_reason;"
 ```
 
 - 检查 broker 地址、用户名、端口；
 - 查看 `last_error`；
 - outbox 使用指数退避，恢复后会继续重试；
+- 超过 `outbox_ttl_ms` 的旧事件会标记为 `ttl_expired`，并生成一条
+  `offline_summary` 状态摘要；
+- `outbox_retention_ms` 控制已发送/已过期记录的清理；
 - 当前尚未实现 TLS，禁止将匿名 1883 端口暴露到不可信网络。
 
 ## 告警没有截图
@@ -50,8 +55,8 @@ sqlite3 data/shelf.sqlite3 \
 
 ## 磁盘空间不足
 
-- 图片清理接口已提供，但实际截图流水线还未接入；
-- 优先增大 `data/` 挂载容量；
+- 告警截图流水线已接入，检查 `screenshot.max_bytes` 和 `screenshot.max_age_ms`；
+- 优先执行 `scripts/backup.sh` 再做容量调整；
 - 配置 SQLite 在线备份后再清理；
 - 不要直接复制正在写入的 SQLite 主文件，使用 `scripts/backup.sh`。
 

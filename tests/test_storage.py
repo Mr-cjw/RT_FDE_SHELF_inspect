@@ -100,3 +100,91 @@ def test_image_quota_is_a_hard_limit(tmp_path: Path) -> None:
         assert store.health()["images"] == 1
     finally:
         store.close()
+
+
+def test_old_outbox_events_are_coalesced_into_summary(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "shelf.sqlite3")
+    incident_id = str(uuid.uuid4())
+    opened = make_event(AlarmEventType.OPENED, incident_id, timestamp_ms=1000)
+    resolved = make_event(AlarmEventType.RESOLVED, incident_id, timestamp_ms=2000)
+    try:
+        store.record_event(opened, "topic", "site")
+        store.record_event(resolved, "topic", "site")
+        summary_id = store.coalesce_outbox(
+            now_ms=20000,
+            ttl_ms=5000,
+            site_id="site",
+            summary_topic="topic/summary",
+        )
+        assert summary_id is not None
+        pending = store.pending_outbox(20000)
+        assert [row["event_id"] for row in pending] == [summary_id]
+        import json
+
+        payload = json.loads(pending[0]["payload_json"])
+        assert payload["event_type"] == "offline_summary"
+        assert payload["expired_event_count"] == 2
+        assert payload["items"][0]["event_type"] == "incident_resolved"
+        assert store.health()["outbox_pending"] == 1
+        # A summary is not recursively coalesced into another summary.
+        assert (
+            store.coalesce_outbox(
+                now_ms=100000,
+                ttl_ms=1,
+                site_id="site",
+                summary_topic="topic/summary",
+            )
+            is None
+        )
+    finally:
+        store.close()
+
+
+def test_schema_v1_outbox_is_migrated(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO schema_meta(key, value) VALUES ('schema_version', '1');
+        CREATE TABLE outbox (
+            event_id TEXT PRIMARY KEY,
+            topic TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at_ms INTEGER NOT NULL,
+            sent_at_ms INTEGER,
+            last_error TEXT
+        );
+        """
+    )
+    connection.close()
+    store = SqliteStore(path)
+    try:
+        columns = {
+            row["name"]
+            for row in store._connection.execute("PRAGMA table_info(outbox)").fetchall()
+        }
+        assert "expired_at_ms" in columns
+        assert "expire_reason" in columns
+        version = store._connection.execute(
+            "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+        ).fetchone()["value"]
+        assert version == "2"
+    finally:
+        store.close()
+
+
+def test_sent_outbox_retention_is_pruned(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "shelf.sqlite3")
+    event = make_event(AlarmEventType.OPENED, str(uuid.uuid4()))
+    try:
+        store.record_event(event, "topic", "site")
+        store.mark_sent(event.event_id, 1000)
+        assert store.prune_outbox(now_ms=20000, retention_ms=5000) == 1
+        assert store.health()["outbox_pending"] == 0
+    finally:
+        store.close()

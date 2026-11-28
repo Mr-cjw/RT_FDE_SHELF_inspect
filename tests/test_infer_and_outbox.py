@@ -92,3 +92,39 @@ def test_outbox_worker_survives_offline_broker(tmp_path: Path) -> None:
         assert len(store.pending_outbox(3000)) == 1
     finally:
         store.close()
+
+
+def test_outbox_summary_is_published_instead_of_expired_events(tmp_path: Path) -> None:
+    import json
+
+    store = SqliteStore(tmp_path / "shelf.sqlite3")
+    sender = FakeSender()
+    event = AlarmEvent(
+        event_id="old-event",
+        event_type=AlarmEventType.OPENED,
+        incident_id="old-incident",
+        camera_id="cam",
+        roi_id="roi",
+        occurred_at_ms=1000,
+        state="alarm",
+        confidence=0.9,
+        model_version="m",
+        config_hash="c",
+    )
+    try:
+        store.record_event(event, "topic", "site")
+        worker = OutboxWorker(
+            store,
+            sender,
+            site_id="site",
+            summary_topic="topic/summary",
+            ttl_ms=5000,
+        )
+        assert worker.process_once(20000) == 1
+        assert sender.published[0][0] == "topic/summary"
+        payload = json.loads(sender.published[0][1])
+        assert payload["event_type"] == "offline_summary"
+        assert payload["expired_event_count"] == 1
+        assert store.pending_outbox(20000) == []
+    finally:
+        store.close()

@@ -57,3 +57,28 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker rm -f shelf-ci || true
+
+  mqtt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e '.[dev]'
+      - name: Start Mosquitto
+        run: |
+          docker run -d --name shelf-mqtt-ci -p 1883:1883 \
+            -v "$PWD/docker/mosquitto-test.conf:/mosquitto/config/mosquitto.conf:ro" \
+            eclipse-mosquitto:2
+          sleep 3
+          docker logs shelf-mqtt-ci
+      - name: MQTT integration test
+        env:
+          SHELF_MQTT_TEST_HOST: 127.0.0.1
+          SHELF_MQTT_TEST_PORT: "1883"
+        run: pytest -q tests/integration/test_mqtt_broker.py
+      - name: Cleanup
+        if: always()
+        run: docker rm -f shelf-mqtt-ci || true

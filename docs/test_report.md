@@ -3,6 +3,30 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
+## 2026-11-28 Sprint 2 自动化执行记录
+
+- 测试收集：`52 tests`
+- 完整环境（Python 3.12 + ONNX Runtime + Mosquitto）：`52 passed`
+- 本机 Python 3.14：`50 passed, 2 skipped`
+  - 跳过 ONNX 契约测试（本机无 ONNX Runtime）
+  - 跳过 MQTT broker 集成测试（默认未设置 broker 地址）
+- ONNX 合成模型契约测试：已在 Python 3.12 + ONNX Runtime 容器中通过
+- MQTT 真实 broker：
+  - Eclipse Mosquitto 2.1.4
+  - Paho QoS 1 发布/订阅通过
+  - 断网阶段发布会失败并保留 outbox
+  - 启动 broker 后下一次处理成功补发，event_id 一致
+- 多路运行时：
+  - 两路 Mock 摄像头启动、采集、轮询推理和清理通过
+  - 有界队列丢最旧帧、轮询公平性通过
+- SQLite：
+  - schema v1 → v2 迁移通过
+  - outbox 过期合并摘要、摘要不递归合并、发送后保留清理通过
+- Ruff：发现并修复 1 个未使用导入，最终检查通过
+- Docker 镜像：构建成功，容器 `/healthz`、`/readyz` 正常；返回 schema v2、摄像头队列和资源指标
+- 离线包：`159 MiB`，内部 `SHA256SUMS` 校验通过，包含镜像、weights、Dockerfile、测试 broker 配置和安装/健康/备份/日志脚本
+- 待补：真实 2/4 路摄像头吞吐、30 分钟持续浸泡、真实模型精度和 RK3588/310B 数据
+
 ## 2026-11-28 Sprint 1 自动化执行记录
 
 - 全量测试：`42 passed`

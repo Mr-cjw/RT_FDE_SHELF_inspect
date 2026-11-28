@@ -21,6 +21,8 @@
 | 告警截图与配额 | 已实现并单测 | 告警截图、SQLite 图片索引、按 TTL/配额清理 |
 | 模型清单校验 | 已实现并单测 | 版本、格式、类别、输入尺寸和 SHA256 校验 |
 | 视频接入 | Mock + 重连封装已实现 | RTSP/USB 断线退避重连已有单测，尚未做真实网络稳定性验证 |
+| 多路采集调度 | 已实现并单测 | 每路独立采集、有界最新帧队列、轮询推理和丢帧指标；实机吞吐待测 |
+| MQTT 离线 outbox | 已实现并集成测试 | TTL 过期事件合并为状态摘要、失败退避、发送后清理 |
 | VLM 协同 | 边界与 JSON 校验已实现 | 不内置 VLM 模型，默认关闭 |
 | Docker MVP | 已实现 | 单服务、只读根文件系统、健康检查 |
 | 签名发布包校验 | 已实现并单测 | Ed25519 签名、SHA256 清单、路径穿越防护 |
@@ -53,19 +55,23 @@
 - 边缘 VLM 延迟和准确率承诺；
 - 企业微信/飞书断网推送；
 - 自动 OTA、远程抓拍和中心化多门店管理；
-- 当前 runtime 对多路摄像头采用单线程顺序读取，多路并发吞吐和公平性尚未实机优化。
+- 多路摄像头已改为独立采集线程和轮询推理，但真实 2/4 路 FPS、丢帧率和公平性仍需目标硬件实测。
 
 ## 2. 实际架构
 
 ```text
-Mock / RTSP / USB Camera
+Mock / RTSP / USB / File Camera
         │
         ▼
-FrameSource ──► Inference Backend ──► Detection[]
-                  │ mock              │
-                  │ ONNX              └─ normalized xyxy + class + confidence
-                  │ RKNN
-                  │ CANN adapter
+Camera Workers ──► bounded latest-frame queues ──► round-robin inference
+        │                    │
+        │                    └─ drop oldest frame under backlog
+        ▼
+Inference Backend ──► Detection[]
+  │ mock                 │
+  │ ONNX                 └─ normalized xyxy + class + confidence
+  │ RKNN
+  │ CANN adapter
                   ▼
 ROI Evaluator ──► per-ROI occupied / empty / unknown
         │
@@ -86,6 +92,7 @@ Read-only HTTP API / future dashboard
 - **只把显式观测送入状态机**：没有检测框、推理异常、相机断流时使用 `UNKNOWN`，不会直接触发缺货告警。
 - **时间窗优先于帧数**：设备 FPS 会波动，确认/恢复窗口使用毫秒。
 - **事件不可变**：每次告警开关生成独立 `event_id`，MQTT 消费端可以幂等去重。
+- **背压可见**：每路队列有深度和丢帧计数；超过 TTL 的离线事件合并为状态摘要，不再逐条补发。
 - **单一写者**：多个容器不应直接写同一个 SQLite；后续扩容应由存储服务统一持有数据库。
 - **调度是准入控制**：当前实现不声称能进行 NPU 硬件级抢占。
 
@@ -217,7 +224,7 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前自动化测试共 42 项，其中 ONNX 契约测试需要 ONNX Runtime；测试覆盖：
+当前自动化测试共 52 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
 
 - 配置解析、profile 合并和 JSON Schema；
 - 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；
@@ -226,6 +233,11 @@ def create_backend(config) -> BaseInfer:
 - SQLite 事件、outbox 退避、备份和图片配额；
 - 告警截图、图片索引和事件关联；
 - RTSP/USB 断线退避重连；
+- 多路采集线程、有界队列、轮询公平性和丢帧指标；
+- SQLite v1→v2 outbox 迁移、TTL 合并和发送后清理；
+- 本地 Mosquitto 真实发布/订阅集成测试；
+- 断网 outbox 失败后联网补发实机演练；
+- 可用 `./scripts/mqtt_smoke.sh` 启动临时 broker 并执行集成测试；
 - ONNX 合成模型契约测试；
 - 模型清单版本/SHA256 校验；
 - 发布清单哈希与失败回滚；
@@ -233,7 +245,7 @@ def create_backend(config) -> BaseInfer:
 - VLM 输出 JSON 字段校验；
 - CLI demo 和 check。
 
-**尚未完成**：真实 YOLO 模型精度、真实 RTSP 30 分钟浸泡、RK3588/310B FPS、8 小时稳定性、VLM 延迟、三硬件迁移测试。`scripts/soak_test.sh` 已提供浸泡测试入口。详见 `docs/test_report.md`。
+**尚未完成**：真实 YOLO 模型精度、真实 RTSP 30 分钟浸泡、2/4 路真实吞吐、RK3588/310B FPS、8 小时稳定性、VLM 延迟、三硬件迁移测试。`scripts/soak_test.sh` 已提供浸泡测试入口。详见 `docs/test_report.md`。
 
 ## 9. 目录结构
 
