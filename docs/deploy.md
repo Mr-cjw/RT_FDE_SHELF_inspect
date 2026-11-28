@@ -142,7 +142,17 @@ SHELF_RELEASE_PUBLIC_KEY=/secure/release-public.pem \
 - `/readyz` 的 resources 节提供内存、磁盘、队列深度等运行指标；
 - 日志中的 `config_hash`、`model_version` 与发布记录一致。
 
-## 10. MQTT 联调
+## 10. 可选控制面
+
+```bash
+SHELF_CONTROL_ADMIN_TOKEN="$(openssl rand -hex 32)" \
+  docker compose --env-file .env --profile control-plane up -d
+```
+
+控制面默认监听 `8090`，数据写入 `data/control/`。必须通过可信内网、VPN 或 TLS
+反向代理访问；不要直接暴露到公网。
+
+## 11. MQTT 联调
 
 ```bash
 docker run -d --name shelf-mqtt -p 127.0.0.1:1883:1883 \
@@ -171,7 +181,7 @@ TLS/mTLS 配置示例：
 执行 `./scripts/mqtt_tls_smoke.sh` 可用临时 CA、服务端证书和客户端证书验证
 mTLS 发布/订阅链路。
 
-## 11. 浸泡测试
+## 12. 浸泡测试
 
 ```bash
 # Mock 软件稳定性测试

@@ -68,7 +68,7 @@ for file in README.md LICENSE THIRD_PARTY_NOTICES.md .env.example requirements-r
     cp -a "$WORK/$file" "$INSTALL_DIR/$file"
   fi
 done
-mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/certs"
+mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/data/control" "$INSTALL_DIR/certs"
 
 if [ "$(id -u)" -eq 0 ]; then
   APP_UID="${SUDO_UID:-10001}"

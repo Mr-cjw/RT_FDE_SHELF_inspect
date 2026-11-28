@@ -27,7 +27,9 @@
 | VLM 协同 | 边界与 JSON 校验已实现 | 不内置 VLM 模型，默认关闭 |
 | Docker MVP | 已实现 | 单服务、只读根文件系统、健康检查 |
 | 签名发布包校验 | 已实现并实测 | Ed25519 签名、SHA256 清单、安装器验签、路径穿越防护 |
-| 自动 OTA / 中心控制面 | 未实现 | 当前只提供本地包校验与原子切换基础能力 |
+| 中心控制面 MVP | 已实现并单测 | 设备注册/撤销、心跳、签名版本目录、ring 灰度和审计；自动下载/安装仍待实现 |
+| 设备证书生命周期 | 已实现并单测 | 本地 CA、客户端证书签发/轮换/撤销和 CRL |
+| 自动 OTA / 设备自动升级 | 未实现 | 当前只提供本地包校验、控制面分配和原子切换基础能力 |
 | 内置只读看板 | 已实现 | 浏览器访问 `/`，支持 token 输入、自动刷新、摄像头/资源/事件展示 |
 | Node-RED 看板 | 未实现 | 内置看板已覆盖最小运维视图，Node-RED 可作为后续扩展 |
 
@@ -230,7 +232,7 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前自动化测试共 58 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
+当前自动化测试共 63 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
 
 - 配置解析、profile 合并和 JSON Schema；
 - 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；
@@ -250,6 +252,8 @@ def create_backend(config) -> BaseInfer:
 - Ed25519 签名包生成和安装器验签；
 - 配置热加载和需要重启的变更保护；
 - 内置看板 HTML 和 API 鉴权；
+- 控制面设备注册、token 哈希、撤销、心跳、ring 灰度和审计；
+- X.509 客户端证书签发、轮换、撤销和 CRL；
 - 发布清单哈希与失败回滚；
 - API 鉴权；
 - VLM 输出 JSON 字段校验；
@@ -302,6 +306,8 @@ datasets/               数据集说明，不存放原图
 - [现场调研表](docs/site_survey.md)
 - [模型卡模板](docs/model_card.md)
 - [内置看板说明](dashboard/README.md)
+- [最小中心控制面](docs/control_plane.md)
+- [设备证书生命周期](docs/device_certificates.md)
 - [交付路线图](docs/roadmap.md)
 
 ## 12. 许可证

@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from shelf_inspect.control_plane.client import ControlPlaneClient
+from shelf_inspect.control_plane.server import ControlPlaneServer
+from shelf_inspect.control_plane.store import ControlPlaneStore
+
+
+def _signed_manifest(bundle: Path, private_key: Path) -> dict:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from shelf_inspect.ops_agent.release import build_signed_manifest
+
+    key = Ed25519PrivateKey.generate()
+    private_key.write_bytes(
+        key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    )
+    public_key = private_key.with_name("public.pem")
+    public_key.write_bytes(
+        key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    )
+    (bundle / "config.json").write_text("{}", encoding="utf-8")
+    path = build_signed_manifest(bundle, "0.2.0", private_key)
+    return json.loads(path.read_text(encoding="utf-8")), public_key
+
+
+def _request(
+    method: str,
+    url: str,
+    token: str,
+    body: dict | None = None,
+) -> tuple[int, dict]:
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=3) as response:
+        return response.status, json.loads(response.read())
+
+
+def test_control_plane_registration_release_rollout_and_audit(tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    manifest, public_key = _signed_manifest(bundle, tmp_path / "private.pem")
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    server = ControlPlaneServer(
+        store=store,
+        host="127.0.0.1",
+        port=0,
+        admin_token="admin-secret",
+        release_public_key=str(public_key),
+        require_signed_releases=True,
+    )
+    try:
+        server.start()
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        status, registered = _request(
+            "POST",
+            f"{base}/api/v1/admin/devices",
+            "admin-secret",
+            {"device_id": "edge-001", "site_id": "store-001", "name": "Edge 1", "ring": "pilot"},
+        )
+        assert status == 201
+        device_token = registered["device_token"]
+        assert store.get_device("edge-001")["state"] == "active"
+        database = tmp_path / "control.sqlite3"
+        wal = tmp_path / "control.sqlite3-wal"
+        raw_database = database.read_bytes() + (wal.read_bytes() if wal.exists() else b"")
+        assert device_token.encode("utf-8") not in raw_database
+
+        status, _ = _request(
+            "POST",
+            f"{base}/api/v1/admin/releases",
+            "admin-secret",
+            {
+                "version": "0.2.0",
+                "manifest": manifest,
+                "download_url": "http://127.0.0.1:9000/release.tar.gz",
+            },
+        )
+        assert status == 201
+        status, rollout = _request(
+            "POST",
+            f"{base}/api/v1/admin/rollouts",
+            "admin-secret",
+            {"release_version": "0.2.0", "rings": ["pilot"]},
+        )
+        assert status == 201
+        assert rollout["rollout"]["state"] == "active"
+
+        client = ControlPlaneClient(base, device_token)
+        update = client.check_update(
+            "0.1.0",
+            {"ready": True, "frames": 10},
+        )
+        assert update["update"]["release_version"] == "0.2.0"
+        assert update["device"]["last_health"]["ready"] is True
+
+        status, audit = _request("GET", f"{base}/api/v1/admin/audit?limit=20", "admin-secret")
+        assert status == 200
+        actions = {item["action"] for item in audit["items"]}
+        assert {"device_registered", "release_published", "rollout_created"} <= actions
+
+        status, _ = _request(
+            "POST",
+            f"{base}/api/v1/admin/devices/edge-001/revoke",
+            "admin-secret",
+        )
+        assert status == 200
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request("GET", f"{base}/api/v1/device/update", device_token)
+        assert exc.value.code == 401
+    finally:
+        server.stop()
+        store.close()
+
+
+def test_control_plane_requires_admin_auth(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    server = ControlPlaneServer(store, "127.0.0.1", 0, "admin-secret")
+    try:
+        server.start()
+        host, port = server.address
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _request("GET", f"http://{host}:{port}/api/v1/admin/devices", "wrong")
+        assert exc.value.code == 401
+    finally:
+        server.stop()
+        store.close()
+
+
+def test_device_token_rotation_invalidates_previous_token(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    try:
+        first, _ = store.register_device("edge-002", "store-002", "Edge 2", "pilot")
+        second, _ = store.register_device("edge-002", "store-002", "Edge 2", "pilot")
+        assert store.authenticate_device(first) is None
+        assert store.authenticate_device(second) is not None
+    finally:
+        store.close()
+
+
+def test_control_plane_can_require_signed_releases(tmp_path: Path) -> None:
+    store = ControlPlaneStore(tmp_path / "control.sqlite3")
+    try:
+        with pytest.raises(ValueError, match="release_public_key"):
+            ControlPlaneServer(
+                store,
+                "127.0.0.1",
+                0,
+                "admin-secret",
+                require_signed_releases=True,
+            )
+    finally:
+        store.close()

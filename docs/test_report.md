@@ -3,13 +3,34 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
+## 2026-11-28 Sprint 6 自动化执行记录
+
+- 测试收集：`63 tests`
+- 完整环境（Python 3.12 + ONNX Runtime + Mosquitto）：`63 passed`
+- 本机 Python 3.14：`61 passed, 2 skipped`
+- 控制面：
+  - 管理端注册设备并发放一次性 device token
+  - token 哈希落库，不保存明文
+  - 重复注册轮换 token，旧 token 立即失效
+  - 设备心跳、版本变化、撤销和审计查询
+  - Ed25519 release manifest 验签和 ring rollout 分配
+  - Docker 容器内控制面健康、注册和审计 smoke test 通过
+- 设备证书：
+  - 本地 CA 初始化
+  - clientAuth 证书签发
+  - 同设备证书轮换旧 serial 进入 CRL
+  - 撤销后 CRL 包含新 serial
+  - 容器内 `cert init-ca/issue/status/revoke` 通过
+- Ruff：通过
+- 待补：控制面包自动下载/安装、证书在线续期、管理 UI 和 SSO/RBAC
+
 ## 2026-11-28 Sprint 5 自动化执行记录
 
 - 测试收集：`58 tests`
 - 完整环境（Python 3.12 + ONNX Runtime + Mosquitto）：`58 passed`
 - 本机 Python 3.14：`56 passed, 2 skipped`（缺少 ONNX Runtime 和默认 broker 地址）
 - MQTT TLS/mTLS：临时 CA、服务端证书和客户端证书下真实发布/订阅通过
-- 签名发布包：Ed25519 `manifest.json` 生成和镜像内验签通过；46 个文件校验成功
+- 签名发布包：Ed25519 `manifest.json` 生成和镜像内验签通过；48 个文件校验成功
 - 安装器安全：签名包缺少公钥时拒绝安装
 - 配置热加载：
   - alarm/scheduler/截图质量与配额热加载测试通过

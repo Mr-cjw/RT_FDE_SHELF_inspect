@@ -77,6 +77,14 @@ def _verify_signature(manifest: dict[str, Any], public_key_path: str | Path) -> 
         raise ReleaseVerificationError("release signature verification failed") from exc
 
 
+def verify_manifest_signature(
+    manifest: dict[str, Any],
+    public_key_path: str | Path,
+) -> None:
+    """Verify an in-memory manifest signature without requiring bundle files."""
+    _verify_signature(manifest, public_key_path)
+
+
 def build_signed_manifest(
     bundle_dir: str | Path,
     version: str,

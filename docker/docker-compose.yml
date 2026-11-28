@@ -31,3 +31,42 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  control-plane:
+    profiles: ["control-plane"]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: rt-fde-shelf-inspect:${SHELF_IMAGE_TAG:-0.1.0}
+    network_mode: host
+    user: "${SHELF_UID:-10001}:${SHELF_GID:-10001}"
+    command:
+      - shelf-control-plane
+      - serve
+      - --db
+      - /app/control/control.sqlite3
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8090"
+      - --require-signed-releases
+    environment:
+      SHELF_CONTROL_ADMIN_TOKEN: ${SHELF_CONTROL_ADMIN_TOKEN:-}
+      SHELF_CONTROL_RELEASE_PUBLIC_KEY: ${SHELF_CONTROL_RELEASE_PUBLIC_KEY:-}
+    volumes:
+      - ../certs:/app/certs:ro
+      - ../data/control:/app/control
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import hmac
+import json
+import threading
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from shelf_inspect.ops_agent.release import verify_manifest_signature
+
+from .store import ControlPlaneStore
+
+MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+class ControlPlaneServer:
+    def __init__(
+        self,
+        store: ControlPlaneStore,
+        host: str,
+        port: int,
+        admin_token: str,
+        release_public_key: str | None = None,
+        require_signed_releases: bool = False,
+    ) -> None:
+        if not admin_token:
+            raise ValueError("admin_token is required")
+        if require_signed_releases and not release_public_key:
+            raise ValueError("release_public_key is required when signed releases are mandatory")
+        self.store = store
+        self.host = host
+        self.port = port
+        self.admin_token = admin_token
+        self.release_public_key = release_public_key
+        self.require_signed_releases = require_signed_releases
+        self._httpd: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    def _handler_factory(self) -> type[BaseHTTPRequestHandler]:
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            server_version = "ShelfControlPlane/0.1"
+
+            def log_message(self, fmt: str, *args: object) -> None:
+                return None
+
+            def _send_json(self, status: HTTPStatus, body: dict[str, Any]) -> None:
+                encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(encoded)
+
+            def _bearer_token(self) -> str | None:
+                header = self.headers.get("Authorization", "")
+                if not header.startswith("Bearer "):
+                    return None
+                return header[7:].strip() or None
+
+            def _authorized_admin(self) -> bool:
+                token = self._bearer_token()
+                return bool(token) and hmac.compare_digest(token, server.admin_token)
+
+            def _authorized_device(self) -> dict[str, Any] | None:
+                token = self._bearer_token()
+                if token is None:
+                    return None
+                return server.store.authenticate_device(token)
+
+            def _read_json(self) -> dict[str, Any]:
+                raw_length = self.headers.get("Content-Length", "0")
+                try:
+                    length = int(raw_length)
+                except ValueError as exc:
+                    raise ValueError("invalid Content-Length") from exc
+                if length <= 0 or length > MAX_BODY_BYTES:
+                    raise ValueError("request body is empty or too large")
+                raw = self.rfile.read(length)
+                try:
+                    body = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("request body must be JSON") from exc
+                if not isinstance(body, dict):
+                    raise ValueError("request body must be a JSON object")
+                return body
+
+            def _remote(self) -> str:
+                return str(self.client_address[0])
+
+            def do_GET(self) -> None:  # noqa: N802
+                try:
+                    url = urlparse(self.path)
+                    if url.path == "/healthz":
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {"status": "ok", "store": server.store.health()},
+                        )
+                        return
+                    if url.path.startswith("/api/v1/admin/"):
+                        if not self._authorized_admin():
+                            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                            return
+                        self._admin_get(url.path, parse_qs(url.query))
+                        return
+                    if url.path == "/api/v1/device/update":
+                        device = self._authorized_device()
+                        if device is None:
+                            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                            return
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {"device": device, "update": server.store.get_update(device)},
+                        )
+                        return
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                except Exception:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+
+            def do_POST(self) -> None:  # noqa: N802
+                try:
+                    url = urlparse(self.path)
+                    if url.path == "/api/v1/device/heartbeat":
+                        device = self._authorized_device()
+                        if device is None:
+                            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                            return
+                        body = self._read_json()
+                        updated = server.store.heartbeat(
+                            device_id=device["device_id"],
+                            current_version=(
+                                str(body["current_version"])
+                                if body.get("current_version") is not None
+                                else None
+                            ),
+                            health=body.get("health") if isinstance(body.get("health"), dict) else None,
+                            remote_addr=self._remote(),
+                        )
+                        updated["last_health"] = updated.get("last_health")
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "device": updated,
+                                "update": server.store.get_update(updated),
+                            },
+                        )
+                        return
+                    if not url.path.startswith("/api/v1/admin/"):
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                        return
+                    if not self._authorized_admin():
+                        self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                        return
+                    self._admin_post(url.path)
+                except KeyError as exc:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": f"missing field: {exc.args[0]}"},
+                    )
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                except Exception:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+
+            def _admin_get(self, path: str, query: dict[str, list[str]]) -> None:
+                if path == "/api/v1/admin/devices":
+                    self._send_json(HTTPStatus.OK, {"items": server.store.list_devices()})
+                    return
+                if path == "/api/v1/admin/releases":
+                    self._send_json(HTTPStatus.OK, {"items": server.store.list_releases()})
+                    return
+                if path == "/api/v1/admin/audit":
+                    try:
+                        limit = int(query.get("limit", ["100"])[0])
+                    except ValueError as exc:
+                        raise ValueError("invalid audit limit") from exc
+                    if not 1 <= limit <= 500:
+                        raise ValueError("audit limit out of range")
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"items": server.store.list_audit(limit=limit)},
+                    )
+                    return
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+
+            def _admin_post(self, path: str) -> None:
+                if path == "/api/v1/admin/devices":
+                    body = self._read_json()
+                    token, device = server.store.register_device(
+                        device_id=str(body["device_id"]),
+                        site_id=str(body["site_id"]),
+                        name=str(body.get("name", body["device_id"])),
+                        ring=str(body.get("ring", "pilot")),
+                        remote_addr=self._remote(),
+                    )
+                    self._send_json(
+                        HTTPStatus.CREATED,
+                        {
+                            "device": device,
+                            "device_token": token,
+                            "warning": "device_token is shown once and must be stored securely",
+                        },
+                    )
+                    return
+                if path.startswith("/api/v1/admin/devices/") and path.endswith("/revoke"):
+                    device_id = path.removeprefix("/api/v1/admin/devices/").removesuffix("/revoke")
+                    if not device_id:
+                        raise ValueError("device_id is required")
+                    if not server.store.revoke_device(device_id, remote_addr=self._remote()):
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                        return
+                    self._send_json(HTTPStatus.OK, {"revoked": device_id})
+                    return
+                if path == "/api/v1/admin/releases":
+                    body = self._read_json()
+                    manifest = body.get("manifest")
+                    if not isinstance(manifest, dict):
+                        raise ValueError("manifest must be a JSON object")
+                    version = str(body.get("version") or manifest.get("version") or "")
+                    download_url = str(body.get("download_url") or "")
+                    parsed = urlparse(download_url)
+                    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                        raise ValueError("download_url must be an http(s) URL")
+                    signature_verified = False
+                    if server.release_public_key:
+                        try:
+                            verify_manifest_signature(manifest, server.release_public_key)
+                            signature_verified = True
+                        except Exception as exc:
+                            raise ValueError(f"release signature verification failed: {exc}") from exc
+                    elif server.require_signed_releases:
+                        raise ValueError("signed release is required")
+                    release = server.store.add_release(
+                        version=version,
+                        manifest=manifest,
+                        download_url=download_url,
+                        signature_verified=signature_verified,
+                        remote_addr=self._remote(),
+                    )
+                    self._send_json(HTTPStatus.CREATED, {"release": release})
+                    return
+                if path == "/api/v1/admin/rollouts":
+                    body = self._read_json()
+                    rings = body.get("rings")
+                    if not isinstance(rings, list):
+                        raise ValueError("rings must be a list")
+                    rollout = server.store.create_rollout(
+                        release_version=str(body["release_version"]),
+                        rings=[str(ring) for ring in rings],
+                        remote_addr=self._remote(),
+                    )
+                    self._send_json(HTTPStatus.CREATED, {"rollout": rollout})
+                    return
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+
+        return Handler
+
+    def start(self) -> None:
+        if self._httpd is not None:
+            return
+        self._httpd = ThreadingHTTPServer((self.host, self.port), self._handler_factory())
+        self._thread = threading.Thread(
+            target=self._httpd.serve_forever,
+            name="shelf-control-plane",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+            self._httpd = None
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    @property
+    def address(self) -> tuple[str, int]:
+        if self._httpd is None:
+            return self.host, self.port
+        return self._httpd.server_address[:2]
