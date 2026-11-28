@@ -238,3 +238,6 @@ weights/*.om
 *.sqlite3-wal
 *.tar.gz
 !weights/README.md
+
+# Local MQTT/API certificates
+certs/

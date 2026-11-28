@@ -2,6 +2,10 @@
 
 默认地址：`http://127.0.0.1:8080`
 
+## GET /
+
+返回内置只读看板 HTML。看板不加载外部 CDN；数据请求仍需 token。
+
 ## 鉴权
 
 非回环地址必须设置 `SHELF_API_TOKEN`，请求头：
@@ -48,6 +52,13 @@ Authorization: Bearer <token>
       "last_error": null,
       "last_frame_at_ms": 1795770813123
     }
+  },
+  "config_reload": {
+    "enabled": true,
+    "active_hash": "8bc11e9ece6db877",
+    "last_attempt_at_ms": 1795770813000,
+    "last_success_at_ms": 1795770813000,
+    "last_error": null
   },
   "resources": {
     "npu_util": null,

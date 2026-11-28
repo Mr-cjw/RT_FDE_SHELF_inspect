@@ -63,6 +63,21 @@
     "outbox_retention_ms": {
       "type": "integer",
       "minimum": 1
+    },
+    "tls_enabled": {
+      "type": "boolean"
+    },
+    "ca_certs": {
+      "type": "string"
+    },
+    "certfile": {
+      "type": "string"
+    },
+    "keyfile": {
+      "type": "string"
+    },
+    "tls_insecure": {
+      "type": "boolean"
     }
   },
   "additionalProperties": false

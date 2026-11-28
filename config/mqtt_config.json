@@ -11,5 +11,10 @@
   "publish_timeout_ms": 3000,
   "outbox_ttl_ms": 600000,
   "summary_topic": "shelf/demo-store-001/summary",
-  "outbox_retention_ms": 604800000
+  "outbox_retention_ms": 604800000,
+  "tls_enabled": false,
+  "ca_certs": "",
+  "certfile": "",
+  "keyfile": "",
+  "tls_insecure": false
 }

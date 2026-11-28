@@ -35,6 +35,13 @@ class PahoMqttSender:
             )
             if self.config.username:
                 client.username_pw_set(self.config.username, self.config.password)
+            if self.config.tls_enabled:
+                client.tls_set(
+                    ca_certs=self.config.ca_certs or None,
+                    certfile=self.config.certfile or None,
+                    keyfile=self.config.keyfile or None,
+                )
+                client.tls_insecure_set(self.config.tls_insecure)
             try:
                 client.connect(self.config.host, self.config.port, keepalive=30)
                 client.loop_start()

@@ -48,7 +48,8 @@
       "type": "object",
       "required": [
         "heartbeat_timeout_ms",
-        "outbox_interval_ms"
+        "outbox_interval_ms",
+        "config_reload_interval_ms"
       ],
       "properties": {
         "heartbeat_timeout_ms": {
@@ -58,6 +59,10 @@
         "outbox_interval_ms": {
           "type": "integer",
           "minimum": 1
+        },
+        "config_reload_interval_ms": {
+          "type": "integer",
+          "minimum": 500
         }
       },
       "additionalProperties": false

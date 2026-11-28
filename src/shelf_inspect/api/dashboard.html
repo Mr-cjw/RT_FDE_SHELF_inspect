@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shelf Inspection</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #0c111b; color: #e6edf7; }
+    header { padding: 22px 28px 14px; border-bottom: 1px solid #263247; }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    .muted { color: #91a0b8; font-size: 13px; }
+    main { padding: 22px 28px 40px; max-width: 1440px; margin: auto; }
+    .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+    input { background: #121b2a; color: #e6edf7; border: 1px solid #33425c; border-radius: 8px; padding: 9px 12px; min-width: 260px; }
+    button { border: 0; border-radius: 8px; padding: 9px 14px; background: #3b82f6; color: white; cursor: pointer; }
+    button.secondary { background: #25324a; }
+    .status { padding: 6px 10px; border-radius: 999px; font-size: 12px; background: #3a2d16; color: #ffd57a; }
+    .status.ok { background: #143725; color: #7ff0b0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    .card { background: #111a28; border: 1px solid #25334a; border-radius: 12px; padding: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 15px; color: #c8d5e8; }
+    .metric { font-size: 28px; font-weight: 700; }
+    .row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #1e2a3e; font-size: 13px; }
+    .row:last-child { border-bottom: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 20px; background: #111a28; border-radius: 12px; overflow: hidden; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #223047; }
+    th { color: #8ea1bd; font-weight: 600; }
+    .alarm { color: #ff8c8c; }
+    .normal { color: #7ff0b0; }
+    .error { color: #ff9a9a; white-space: pre-wrap; }
+    @media (max-width: 640px) { main, header { padding-left: 16px; padding-right: 16px; } th:nth-child(6), td:nth-child(6) { display: none; } }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Shelf Inspection</h1>
+  <div class="muted">FDE 边缘货架巡检只读看板 · 数据每 5 秒刷新</div>
+</header>
+<main>
+  <div class="bar">
+    <input id="token" type="password" placeholder="API token（未启用鉴权可留空）">
+    <button id="save">保存并刷新</button>
+    <button id="refresh" class="secondary">立即刷新</button>
+    <span id="status" class="status">loading</span>
+    <span id="updated" class="muted"></span>
+  </div>
+  <div id="error" class="error"></div>
+  <div class="grid">
+    <section class="card"><h2>Site</h2><div id="site" class="metric">-</div><div id="backend" class="muted"></div></section>
+    <section class="card"><h2>Ingredients</h2><div id="frames" class="metric">-</div><div class="muted">frames processed</div></section>
+    <section class="card"><h2>Events</h2><div id="events" class="metric">-</div><div class="muted">alarm transitions</div></section>
+    <section class="card"><h2>Outbox</h2><div id="outbox" class="metric">-</div><div class="muted">pending messages</div></section>
+  </div>
+  <div class="grid" style="margin-top:14px">
+    <section class="card"><h2>Cameras</h2><div id="cameras"></div></section>
+    <section class="card"><h2>Resources</h2><div id="resources"></div></section>
+    <section class="card"><h2>Config reload</h2><div id="config_reload"></div></section>
+  </div>
+  <table>
+    <thead><tr><th>时间</th><th>相机</th><th>ROI</th><th>状态</th><th>置信度</th><th>事件</th></tr></thead>
+    <tbody id="incidents"><tr><td colspan="6" class="muted">暂无数据</td></tr></tbody>
+  </table>
+</main>
+<script>
+const tokenInput = document.getElementById('token');
+const statusEl = document.getElementById('status');
+const errorEl = document.getElementById('error');
+const updatedEl = document.getElementById('updated');
+let timer = null;
+
+tokenInput.value = sessionStorage.getItem('shelf_api_token') || '';
+document.getElementById('save').onclick = () => {
+  sessionStorage.setItem('shelf_api_token', tokenInput.value);
+  refresh();
+};
+document.getElementById('refresh').onclick = refresh;
+
+function authHeaders() {
+  return tokenInput.value ? {Authorization: 'Bearer ' + tokenInput.value} : {};
+}
+function fmtTime(ms) {
+  return ms ? new Date(ms).toLocaleString() : '-';
+}
+function row(parent, key, value) {
+  const el = document.createElement('div');
+  el.className = 'row';
+  el.innerHTML = `<span class="muted">${key}</span><span>${value ?? '-'}</span>`;
+  parent.appendChild(el);
+}
+async function fetchJson(path) {
+  const response = await fetch(path, {headers: authHeaders(), cache: 'no-store'});
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+  return response.json();
+}
+function renderCamera(cameraId, camera) {
+  const section = document.getElementById('cameras');
+  const card = document.createElement('div');
+  card.style.marginBottom = '12px';
+  const title = document.createElement('div');
+  title.innerHTML = `<strong>${cameraId}</strong> <span class="${camera.connected ? 'normal' : 'alarm'}">${camera.connected ? 'connected' : 'offline'}</span>`;
+  card.appendChild(title);
+  row(card, 'captured', camera.frames);
+  row(card, 'inferred', camera.frames_inferred ?? 0);
+  row(card, 'dropped', camera.frames_dropped ?? 0);
+  row(card, 'queue', `${camera.queue_depth ?? 0}/${camera.queue_max_depth ?? 0}`);
+  if (camera.last_error) row(card, 'error', camera.last_error);
+  section.appendChild(card);
+}
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    const ready = await fetchJson('/readyz');
+    const summary = await fetchJson('/api/v1/summary');
+    const incidents = await fetchJson('/api/v1/incidents?limit=100');
+    errorEl.textContent = '';
+    statusEl.textContent = ready.degraded ? 'degraded' : (ready.ready ? 'ready' : 'not ready');
+    statusEl.className = 'status ' + (ready.ready ? 'ok' : '');
+    document.getElementById('site').textContent = ready.site_id || '-';
+    document.getElementById('backend').textContent = `${ready.backend || '-'} · ${ready.model_version || '-'} · ${ready.config_hash || '-'}`;
+    document.getElementById('frames').textContent = ready.frames ?? 0;
+    document.getElementById('events').textContent = ready.events ?? 0;
+    document.getElementById('outbox').textContent = ready.store?.outbox_pending ?? 0;
+    const cameras = document.getElementById('cameras'); cameras.innerHTML = '';
+    Object.entries(ready.cameras || {}).forEach(([id, camera]) => renderCamera(id, camera));
+    const resources = document.getElementById('resources'); resources.innerHTML = '';
+    Object.entries(ready.resources || {}).forEach(([key, value]) => row(resources, key, typeof value === 'number' ? value.toFixed(3) : value));
+    const reload = document.getElementById('config_reload'); reload.innerHTML = '';
+    Object.entries(ready.config_reload || {}).forEach(([key, value]) => row(reload, key, value));
+    const body = document.getElementById('incidents'); body.innerHTML = '';
+    const items = incidents.items || [];
+    if (!items.length) body.innerHTML = '<tr><td colspan="6" class="muted">暂无数据</td></tr>';
+    for (const item of items) {
+      const payload = item.payload || {};
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${fmtTime(item.opened_at_ms)}</td><td>${item.camera_id}</td><td>${item.roi_id}</td><td class="${item.state === 'alarm' ? 'alarm' : 'normal'}">${item.state}</td><td>${((payload.confidence ?? 0) * 100).toFixed(1)}%</td><td>${payload.event_type || '-'}</td>`;
+      body.appendChild(tr);
+    }
+    updatedEl.textContent = 'updated ' + new Date().toLocaleTimeString();
+  } catch (error) {
+    statusEl.textContent = 'error';
+    statusEl.className = 'status';
+    errorEl.textContent = String(error.message || error);
+  } finally {
+    timer = setTimeout(refresh, 5000);
+  }
+}
+refresh();
+</script>
+</body>
+</html>

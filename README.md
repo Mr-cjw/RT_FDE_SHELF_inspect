@@ -22,12 +22,14 @@
 | 模型清单校验 | 已实现并单测 | 版本、格式、类别、输入尺寸和 SHA256 校验 |
 | 视频接入 | Mock + 重连封装已实现 | RTSP/USB 断线退避重连已有单测，尚未做真实网络稳定性验证 |
 | 多路采集调度 | 已实现并单测 | 每路独立采集、有界最新帧队列、轮询推理和丢帧指标；实机吞吐待测 |
-| MQTT 离线 outbox | 已实现并集成测试 | TTL 过期事件合并为状态摘要、失败退避、发送后清理 |
+| 配置热加载 | 已实现并单测 | alarm、scheduler、截图质量/配额可热加载；摄像头/模型/MQTT 变更要求重启 |
+| MQTT 离线 outbox | 已实现并集成测试 | TTL 合并摘要、失败退避、TLS/mTLS 和发送后清理 |
 | VLM 协同 | 边界与 JSON 校验已实现 | 不内置 VLM 模型，默认关闭 |
 | Docker MVP | 已实现 | 单服务、只读根文件系统、健康检查 |
-| 签名发布包校验 | 已实现并单测 | Ed25519 签名、SHA256 清单、路径穿越防护 |
+| 签名发布包校验 | 已实现并实测 | Ed25519 签名、SHA256 清单、安装器验签、路径穿越防护 |
 | 自动 OTA / 中心控制面 | 未实现 | 当前只提供本地包校验与原子切换基础能力 |
-| Node-RED 看板 | 未实现 | 当前使用只读 HTTP API，后续可接 Node-RED |
+| 内置只读看板 | 已实现 | 浏览器访问 `/`，支持 token 输入、自动刷新、摄像头/资源/事件展示 |
+| Node-RED 看板 | 未实现 | 内置看板已覆盖最小运维视图，Node-RED 可作为后续扩展 |
 
 ## 1. 业务问题与边界
 
@@ -119,6 +121,7 @@ Demo 会验证：
 
 ```bash
 shelf-inspect serve
+# 浏览器打开 http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/api/v1/incidents
 ```
@@ -146,7 +149,9 @@ curl http://127.0.0.1:8080/healthz
 - `weights/` 以只读方式挂载，真实模型和模型清单必须一起提供；
 - 根文件系统只读，`data/` 是唯一应用持久目录；
 - `SHELF_API_TOKEN` 为空时，仅允许回环地址访问；
-- 默认 MQTT 关闭，避免把匿名 broker 暴露在门店网络。
+- 默认 MQTT 关闭，避免把匿名 broker 暴露在门店网络；
+- 生产发布包用 `SHELF_RELEASE_PRIVATE_KEY` 签名，安装时通过
+  `SHELF_RELEASE_PUBLIC_KEY` 验签；私钥不得随包分发。
 
 ## 5. ONNX 后端
 
@@ -216,6 +221,7 @@ def create_backend(config) -> BaseInfer:
 - ROI 使用归一化坐标；
 - 密钥和密码通过环境变量注入；
 - 修改配置后先执行 `shelf-inspect check`；
+- 周期热加载仅支持 alarm、scheduler（不含 camera_queue_size）和截图质量/配额；摄像头、模型、MQTT、API、运行时周期变更要求重启；
 - JSON Schema 位于 `config/schemas/`，详细字段见 `docs/config_reference.md`。
 
 ## 8. 测试与验证
@@ -224,7 +230,7 @@ def create_backend(config) -> BaseInfer:
 ./scripts/check.sh
 ```
 
-当前自动化测试共 52 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
+当前自动化测试共 58 项。ONNX 契约测试需要 ONNX Runtime；MQTT 集成测试需要设置 `SHELF_MQTT_TEST_HOST`。测试覆盖：
 
 - 配置解析、profile 合并和 JSON Schema；
 - 状态机短抖动、确认、恢复、冷却、未知观测和低置信度；
@@ -235,11 +241,15 @@ def create_backend(config) -> BaseInfer:
 - RTSP/USB 断线退避重连；
 - 多路采集线程、有界队列、轮询公平性和丢帧指标；
 - SQLite v1→v2 outbox 迁移、TTL 合并和发送后清理；
-- 本地 Mosquitto 真实发布/订阅集成测试；
+- 本地 Mosquitto 真实发布/订阅及 TLS/mTLS 集成测试；
 - 断网 outbox 失败后联网补发实机演练；
 - 可用 `./scripts/mqtt_smoke.sh` 启动临时 broker 并执行集成测试；
 - ONNX 合成模型契约测试；
 - 模型清单版本/SHA256 校验；
+- MQTT TLS/mTLS、离线补发与 TTL 摘要；
+- Ed25519 签名包生成和安装器验签；
+- 配置热加载和需要重启的变更保护；
+- 内置看板 HTML 和 API 鉴权；
 - 发布清单哈希与失败回滚；
 - API 鉴权；
 - VLM 输出 JSON 字段校验；
@@ -271,7 +281,7 @@ datasets/               数据集说明，不存放原图
 
 ## 10. 安全、隐私与许可
 
-- 当前 MQTT 发送未实现 TLS/mTLS 现场配置，生产使用前必须补齐；
+- MQTT 已支持 CA 校验和客户端证书配置；生产环境仍需补齐证书签发、轮换和撤销流程；
 - API 查询需要 token 时通过 `Authorization: Bearer ...`；
 - 截图、日志和难例可能包含顾客影像，必须配置保留周期、访问审计和隐私审查；
 - 不建议在门店网络暴露 Docker、Node-RED 管理端口或匿名 MQTT；
@@ -291,6 +301,7 @@ datasets/               数据集说明，不存放原图
 - [HTTP API](docs/api.md)
 - [现场调研表](docs/site_survey.md)
 - [模型卡模板](docs/model_card.md)
+- [内置看板说明](dashboard/README.md)
 - [交付路线图](docs/roadmap.md)
 
 ## 12. 许可证

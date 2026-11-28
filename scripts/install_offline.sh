@@ -12,10 +12,42 @@ tar -xzf "$BUNDLE" -C "$WORK"
 if [ -f "$WORK/SHA256SUMS" ]; then
   (cd "$WORK" && sha256sum -c SHA256SUMS)
 fi
+
+IMAGE_TAG="0.1.0"
+SHELF_SIGNED="0"
+if [ -f "$WORK/release.env" ]; then
+  # shellcheck disable=SC1090
+  . "$WORK/release.env"
+fi
 for image in "$WORK"/images/*.tar; do
   [ -e "$image" ] || continue
   docker load -i "$image"
 done
+
+SIGNATURE_REQUIRED="${SHELF_REQUIRE_SIGNATURE:-0}"
+if [ "$SHELF_SIGNED" = "1" ]; then
+  SIGNATURE_REQUIRED=1
+fi
+if [ -f "$WORK/manifest.json" ] && [ -n "${SHELF_RELEASE_PUBLIC_KEY:-}" ]; then
+  PUBLIC_KEY="$(realpath "$SHELF_RELEASE_PUBLIC_KEY")"
+  test -f "$PUBLIC_KEY" || {
+    echo "public key not found: $PUBLIC_KEY" >&2
+    exit 1
+  }
+  docker run --rm --network none \
+    --user "$(id -u):$(id -g)" \
+    -v "$WORK:/release:ro" \
+    -v "$PUBLIC_KEY:/release-public.pem:ro" \
+    "rt-fde-shelf-inspect:$IMAGE_TAG" shelf-inspect release verify \
+      --bundle-dir /release \
+      --manifest /release/manifest.json \
+      --public-key /release-public.pem
+elif [ "$SIGNATURE_REQUIRED" = "1" ]; then
+  echo "signed release is required, but manifest.json or SHELF_RELEASE_PUBLIC_KEY is missing" >&2
+  exit 1
+elif [ -f "$WORK/manifest.json" ]; then
+  echo "warning: signed manifest present but SHELF_RELEASE_PUBLIC_KEY is not configured" >&2
+fi
 
 mkdir -p "$INSTALL_DIR"
 for item in config docker docs scripts weights; do
@@ -36,7 +68,7 @@ for file in README.md LICENSE THIRD_PARTY_NOTICES.md .env.example requirements-r
     cp -a "$WORK/$file" "$INSTALL_DIR/$file"
   fi
 done
-mkdir -p "$INSTALL_DIR/data"
+mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/certs"
 
 if [ "$(id -u)" -eq 0 ]; then
   APP_UID="${SUDO_UID:-10001}"
@@ -46,11 +78,6 @@ else
   APP_GID="$(id -g)"
 fi
 
-IMAGE_TAG="0.1.0"
-if [ -f "$WORK/release.env" ]; then
-  # shellcheck disable=SC1090
-  . "$WORK/release.env"
-fi
 if [ ! -f "$INSTALL_DIR/.env" ]; then
   python3 - "$INSTALL_DIR/.env" "$APP_UID" "$APP_GID" "$IMAGE_TAG" <<'PYGEN'
 import secrets

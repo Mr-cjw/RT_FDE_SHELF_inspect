@@ -98,3 +98,51 @@ def test_ed25519_signed_manifest(tmp_path: Path) -> None:
         public_key_path=public_path,
     )
     assert verified.signed
+
+
+def test_build_signed_manifest_round_trip(tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from shelf_inspect.ops_agent.release import build_signed_manifest
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "config.json").write_text("{}", encoding="utf-8")
+    (bundle / "weights").mkdir()
+    (bundle / "weights" / "model.onnx").write_bytes(b"model")
+    private_key = Ed25519PrivateKey.generate()
+    private_path = tmp_path / "private.pem"
+    private_path.write_bytes(
+        private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    )
+    public_path = tmp_path / "public.pem"
+    public_path.write_bytes(
+        private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    )
+    manifest_path = build_signed_manifest(bundle, "2.0.0", private_path)
+    verified = verify_manifest(
+        manifest_path,
+        bundle,
+        require_signature=True,
+        public_key_path=public_path,
+    )
+    assert verified.version == "2.0.0"
+    assert verified.signed is True
+    assert "weights/model.onnx" in verified.manifest["files"]
+    (bundle / "weights" / "model.onnx").write_bytes(b"tampered")
+    with pytest.raises(ReleaseVerificationError, match="hash mismatch"):
+        verify_manifest(
+            manifest_path,
+            bundle,
+            require_signature=True,
+            public_key_path=public_path,
+        )

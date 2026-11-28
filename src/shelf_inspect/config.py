@@ -76,6 +76,11 @@ class MqttConfig:
     publish_timeout_ms: int
     outbox_ttl_ms: int
     outbox_retention_ms: int
+    tls_enabled: bool
+    ca_certs: str
+    certfile: str
+    keyfile: str
+    tls_insecure: bool
 
 
 @dataclass(frozen=True)
@@ -133,6 +138,7 @@ class ApiConfig:
 class RuntimeConfig:
     heartbeat_timeout_ms: int
     outbox_interval_ms: int
+    config_reload_interval_ms: int
 
 
 @dataclass(frozen=True)
@@ -163,6 +169,7 @@ class OpsConfig:
 @dataclass(frozen=True)
 class ConfigBundle:
     root_dir: Path
+    config_dir: Path
     app: AppConfig
     cameras: tuple[CameraConfig, ...]
     alarm: AlarmConfig
@@ -474,6 +481,17 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
         password = os.environ.get(str(mqtt_raw["password_env"]))
     topic_prefix = str(mqtt_raw.get("topic_prefix", f"shelf/{site_id}"))
     summary_topic = str(mqtt_raw.get("summary_topic") or f"{topic_prefix}/summary")
+    tls_enabled = bool(mqtt_raw.get("tls_enabled", False))
+    tls_paths: dict[str, str] = {}
+    for path_field in ("ca_certs", "certfile", "keyfile"):
+        raw = str(mqtt_raw.get(path_field, ""))
+        tls_paths[path_field] = str((root_dir / raw).resolve()) if raw else ""
+    if bool(tls_paths["certfile"]) != bool(tls_paths["keyfile"]):
+        raise ConfigError("mqtt certfile and keyfile must be configured together")
+    if tls_enabled:
+        for path_field, path in tls_paths.items():
+            if path and not Path(path).is_file():
+                raise ConfigError(f"mqtt {path_field} file does not exist: {path}")
     mqtt = MqttConfig(
         enabled=bool(_require(mqtt_raw, "enabled", "mqtt_config")),
         host=str(_require(mqtt_raw, "host", "mqtt_config")),
@@ -494,6 +512,11 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
             mqtt_raw.get("outbox_retention_ms", 604800000),
             "mqtt.outbox_retention_ms",
         ),
+        tls_enabled=tls_enabled,
+        ca_certs=tls_paths["ca_certs"],
+        certfile=tls_paths["certfile"],
+        keyfile=tls_paths["keyfile"],
+        tls_insecure=bool(mqtt_raw.get("tls_insecure", False)),
     )
     if mqtt.qos not in {0, 1, 2}:
         raise ConfigError("mqtt.qos must be 0, 1 or 2")
@@ -525,6 +548,7 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
 
     return ConfigBundle(
         root_dir=root_dir,
+        config_dir=config_path,
         app=AppConfig(
             site_id=site_id,
             data_dir=data_dir,
@@ -541,6 +565,10 @@ def load_config_bundle(config_dir: str | Path, profile: str | None = None) -> Co
                 outbox_interval_ms=_positive_int(
                     runtime_raw.get("outbox_interval_ms", 2000),
                     "app_config.runtime.outbox_interval_ms",
+                ),
+                config_reload_interval_ms=_positive_int(
+                    runtime_raw.get("config_reload_interval_ms", 5000),
+                    "app_config.runtime.config_reload_interval_ms",
                 ),
             ),
             screenshot=ScreenshotConfig(

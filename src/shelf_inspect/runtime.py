@@ -12,7 +12,8 @@ from shelf_inspect.api.server import ApiServer
 from shelf_inspect.capture.sources import create_source
 from shelf_inspect.capture.worker import CameraWorker
 from shelf_inspect.common.resources import probe_resources
-from shelf_inspect.config import ConfigBundle
+from shelf_inspect.config import ConfigBundle, load_config_bundle
+from shelf_inspect.config_reload import hot_reload_error
 from shelf_inspect.detector.pipeline import InspectionPipeline
 from shelf_inspect.infer_backend.factory import get_engine
 from shelf_inspect.mqtt_client.sender import OutboxWorker, PahoMqttSender
@@ -38,10 +39,11 @@ def run_service(
         previous_handlers[signum] = signal.getsignal(signum)
         signal.signal(signum, request_stop)
 
-    bundle.app.data_dir.mkdir(parents=True, exist_ok=True)
-    store = SqliteStore(bundle.app.data_dir / "shelf.sqlite3")
-    status = ServiceStatus(bundle.app.runtime.heartbeat_timeout_ms)
-    engine = get_engine(bundle.backend)
+    active_bundle = bundle
+    active_bundle.app.data_dir.mkdir(parents=True, exist_ok=True)
+    store = SqliteStore(active_bundle.app.data_dir / "shelf.sqlite3")
+    status = ServiceStatus(active_bundle.app.runtime.heartbeat_timeout_ms)
+    engine = get_engine(active_bundle.backend)
     api: ApiServer | None = None
     mqtt_sender: PahoMqttSender | None = None
     outbox_thread: threading.Thread | None = None
@@ -53,11 +55,11 @@ def run_service(
         body = status.snapshot()
         body.update(
             {
-                "site_id": bundle.app.site_id,
-                "config_hash": bundle.config_hash,
-                "profile": bundle.profile,
-                "backend": bundle.backend.backend_type,
-                "model_version": bundle.backend.model_version,
+                "site_id": active_bundle.app.site_id,
+                "config_hash": active_bundle.config_hash,
+                "profile": active_bundle.profile,
+                "backend": active_bundle.backend.backend_type,
+                "model_version": active_bundle.backend.model_version,
                 "store": store.health(),
             }
         )
@@ -66,23 +68,24 @@ def run_service(
     try:
         engine.load_model()
         status.mark_ready()
-        pipeline = InspectionPipeline(bundle, store)
-        if bundle.app.screenshot.enabled:
+        status.mark_config_reload(active_bundle.config_hash)
+        pipeline = InspectionPipeline(active_bundle, store)
+        if active_bundle.app.screenshot.enabled:
             try:
                 store.prune_images(
-                    image_root=bundle.app.data_dir / "screenshots",
+                    image_root=active_bundle.app.data_dir / "screenshots",
                     now_ms=int(time.time() * 1000),
-                    max_age_ms=bundle.app.screenshot.max_age_ms,
-                    max_bytes=bundle.app.screenshot.max_bytes,
+                    max_age_ms=active_bundle.app.screenshot.max_age_ms,
+                    max_bytes=active_bundle.app.screenshot.max_bytes,
                 )
             except Exception:
                 logger.exception("startup screenshot pruning failed")
 
-        for camera in bundle.cameras:
+        for camera in active_bundle.cameras:
             if not camera.enabled:
                 continue
             source = create_source(camera)
-            frame_queue = LatestFrameQueue(bundle.scheduler.camera_queue_size)
+            frame_queue = LatestFrameQueue(active_bundle.scheduler.camera_queue_size)
             worker = CameraWorker(
                 camera=camera,
                 source=source,
@@ -95,32 +98,32 @@ def run_service(
             status.update_camera(camera.id, source.health())
             worker.start()
 
-        token = os.environ.get(bundle.app.api.token_env) or None
+        token = os.environ.get(active_bundle.app.api.token_env) or None
         api = ApiServer(
             store=store,
-            host=bundle.app.api.host,
-            port=bundle.app.api.port,
+            host=active_bundle.app.api.host,
+            port=active_bundle.app.api.port,
             token=token,
             status_provider=status_provider,
         )
         api.start()
 
         outbox_worker: OutboxWorker | None = None
-        if bundle.mqtt.enabled:
+        if active_bundle.mqtt.enabled:
             # Do not couple detection startup to broker availability. The
             # sender reconnects lazily and failed publishes stay in outbox.
-            mqtt_sender = PahoMqttSender(bundle.mqtt)
+            mqtt_sender = PahoMqttSender(active_bundle.mqtt)
             outbox_worker = OutboxWorker(
                 store,
                 mqtt_sender,
-                site_id=bundle.app.site_id,
-                summary_topic=bundle.mqtt.summary_topic,
-                ttl_ms=bundle.mqtt.outbox_ttl_ms,
-                retention_ms=bundle.mqtt.outbox_retention_ms,
+                site_id=active_bundle.app.site_id,
+                summary_topic=active_bundle.mqtt.summary_topic,
+                ttl_ms=active_bundle.mqtt.outbox_ttl_ms,
+                retention_ms=active_bundle.mqtt.outbox_retention_ms,
             )
 
             def outbox_loop() -> None:
-                while not outbox_stop.wait(bundle.app.runtime.outbox_interval_ms / 1000):
+                while not outbox_stop.wait(active_bundle.app.runtime.outbox_interval_ms / 1000):
                     try:
                         outbox_worker.process_once(int(time.time() * 1000))
                     except Exception:
@@ -135,15 +138,48 @@ def run_service(
 
         deadline = time.monotonic() + duration_sec if duration_sec is not None else None
         next_resource_probe = 0.0
+        next_config_check = time.monotonic() + active_bundle.app.runtime.config_reload_interval_ms / 1000
+        rejected_reload_key: tuple[str, str] | None = None
         selector = RoundRobinFrameSelector(queues)
         while not stop.is_set():
             now = time.monotonic()
             if deadline is not None and now >= deadline:
                 break
+            if now >= next_config_check:
+                try:
+                    candidate = load_config_bundle(
+                        active_bundle.config_dir,
+                        profile=active_bundle.profile,
+                    )
+                except Exception as exc:
+                    error = f"config reload validation failed: {exc}"
+                    if rejected_reload_key != ("parse", str(exc)):
+                        status.mark_config_reload(active_bundle.config_hash, error)
+                        logger.warning(error)
+                    rejected_reload_key = ("parse", str(exc))
+                else:
+                    if candidate.config_hash != active_bundle.config_hash:
+                        error = hot_reload_error(active_bundle, candidate)
+                        if error:
+                            if rejected_reload_key != (candidate.config_hash, error):
+                                status.mark_config_reload(active_bundle.config_hash, error)
+                                logger.warning("config reload rejected: %s", error)
+                            rejected_reload_key = (candidate.config_hash, error)
+                        else:
+                            pipeline.reconfigure(candidate)
+                            active_bundle = candidate
+                            status.mark_config_reload(active_bundle.config_hash)
+                            rejected_reload_key = None
+                            logger.info(
+                                "config hot reloaded: hash=%s", active_bundle.config_hash
+                            )
+                    else:
+                        rejected_reload_key = None
+                next_config_check = now + active_bundle.app.runtime.config_reload_interval_ms / 1000
             if now >= next_resource_probe:
                 queue_depth = sum(queue.metrics().depth for _, queue in queues)
                 queue_limit = sum(queue.maxsize for _, queue in queues)
-                snapshot = probe_resources(bundle.app.data_dir, queue_size=queue_depth)
+                snapshot = probe_resources(active_bundle.app.data_dir, queue_size=queue_depth)
                 status.update_resources(
                     {
                         "npu_util": snapshot.npu_util,
@@ -154,7 +190,9 @@ def run_service(
                         "probed_at_ms": int(time.time() * 1000),
                     }
                 )
-                next_resource_probe = now + bundle.scheduler.resource_probe_interval_ms / 1000
+                next_resource_probe = (
+                    now + active_bundle.scheduler.resource_probe_interval_ms / 1000
+                )
 
             frame = selector.next_frame()
             if frame is None:

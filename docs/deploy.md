@@ -46,6 +46,7 @@ curl http://127.0.0.1:8080/readyz \
 ```
 
 当前 Compose 使用 host 网络和只读根文件系统。数据写入 `./data/`。
+浏览器打开 `http://127.0.0.1:8080/` 可查看内置只读看板；启用 token 时在页面中输入 token。
 
 ## 5. 模型准备与校验
 
@@ -61,6 +62,11 @@ shelf-inspect check --profile onnx_pc --load-backend
 ```
 
 `onnx_pc`、`rk3588` 和 `ascend310b` profile 默认启用严格模型清单校验。模型版本、格式、类别表、输入尺寸或 SHA256 不一致时，后端拒绝加载。
+
+运行时可热加载 `alarm_config.json`、`scheduler_config.json` 中的阈值和
+`screenshot` 的质量/保留参数。摄像头、模型、MQTT、API 或
+`camera_queue_size` 变更会拒绝热加载，必须重启服务。失败原因会出现在
+`/readyz` 的 `config_reload.last_error`。
 
 ## 6. 摄像头配置
 
@@ -113,9 +119,15 @@ shelf-inspect check --profile ascend310b --load-backend
 `scripts/package_offline.sh` 生成包含镜像、配置、脚本和文档的发布包。发布与安装必须使用同一版本，并在 `SHA256SUMS` 校验通过后加载镜像。
 
 ```bash
-./scripts/package_offline.sh 0.1.0
-./scripts/install_offline.sh dist/rt-fde-shelf-inspect-0.1.0-offline.tar.gz mock
+SHELF_RELEASE_PRIVATE_KEY=/secure/release-private.pem \
+  ./scripts/package_offline.sh 0.1.0
+
+SHELF_RELEASE_PUBLIC_KEY=/secure/release-public.pem \
+  ./scripts/install_offline.sh dist/rt-fde-shelf-inspect-0.1.0-offline.tar.gz mock
 ```
+
+签名包会写入 `manifest.json` 和 `SHELF_SIGNED=1`。安装器自动要求公证公钥；
+公钥必须从可信渠道预置，私钥不得进入发布包、镜像或 Git。
 
 脚本当前用于本地试点，尚未接管系统驱动安装和硬件厂商运行时部署。
 
@@ -143,6 +155,21 @@ SHELF_MQTT_TEST_HOST=127.0.0.1 SHELF_MQTT_TEST_PORT=1883 \
 该配置只用于测试，启用匿名访问，禁止用于门店生产环境。生产需要独立账号、ACL
 和 TLS/mTLS。`outbox_ttl_ms` 控制超过多长时间的事件合并为状态摘要；
 `outbox_retention_ms` 控制已发送/已过期记录保留时间。
+
+TLS/mTLS 配置示例：
+
+```json
+{
+  "tls_enabled": true,
+  "ca_certs": "/app/certs/ca.crt",
+  "certfile": "/app/certs/client.crt",
+  "keyfile": "/app/certs/client.key",
+  "tls_insecure": false
+}
+```
+
+执行 `./scripts/mqtt_tls_smoke.sh` 可用临时 CA、服务端证书和客户端证书验证
+mTLS 发布/订阅链路。
 
 ## 11. 浸泡测试
 

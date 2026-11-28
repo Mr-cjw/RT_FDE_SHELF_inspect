@@ -16,6 +16,13 @@ class ServiceStatus:
         self.events = 0
         self.cameras: dict[str, dict[str, Any]] = {}
         self.resources: dict[str, Any] = {}
+        self.config_reload: dict[str, Any] = {
+            "enabled": True,
+            "last_attempt_at_ms": None,
+            "last_success_at_ms": None,
+            "last_error": None,
+            "active_hash": None,
+        }
         self.started_at_ms = int(time.time() * 1000)
 
     def mark_ready(self) -> None:
@@ -51,6 +58,17 @@ class ServiceStatus:
         with self._lock:
             self.resources = dict(resources)
 
+    def mark_config_reload(self, active_hash: str, error: str | None = None) -> None:
+        with self._lock:
+            now = int(time.time() * 1000)
+            self.config_reload["last_attempt_at_ms"] = now
+            self.config_reload["active_hash"] = active_hash
+            if error is None:
+                self.config_reload["last_success_at_ms"] = now
+                self.config_reload["last_error"] = None
+            else:
+                self.config_reload["last_error"] = error
+
     def snapshot(self) -> dict[str, Any]:
         now = int(time.time() * 1000)
         with self._lock:
@@ -75,5 +93,6 @@ class ServiceStatus:
                 "events": self.events,
                 "cameras": cameras,
                 "resources": dict(self.resources),
+                "config_reload": dict(self.config_reload),
                 "uptime_ms": now - self.started_at_ms,
             }

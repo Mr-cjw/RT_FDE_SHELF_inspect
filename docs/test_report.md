@@ -3,6 +3,24 @@
 > 当前只记录软件单元/集成测试。硬件性能与精度数据尚未实测，不得把下列测试结果当作模型验收结果。
 
 
+## 2026-11-28 Sprint 5 自动化执行记录
+
+- 测试收集：`58 tests`
+- 完整环境（Python 3.12 + ONNX Runtime + Mosquitto）：`58 passed`
+- 本机 Python 3.14：`56 passed, 2 skipped`（缺少 ONNX Runtime 和默认 broker 地址）
+- MQTT TLS/mTLS：临时 CA、服务端证书和客户端证书下真实发布/订阅通过
+- 签名发布包：Ed25519 `manifest.json` 生成和镜像内验签通过；46 个文件校验成功
+- 安装器安全：签名包缺少公钥时拒绝安装
+- 配置热加载：
+  - alarm/scheduler/截图质量与配额热加载测试通过
+  - 摄像头、backend、MQTT、API、runtime 和 camera_queue_size 变更被拒绝
+  - 配置错误不影响当前服务运行
+  - 运行中的服务修改 alarm 配置后，`/readyz` 的 config_hash 和
+    `config_reload.last_success_at_ms` 发生变化，`last_error=null`
+- 内置看板：`GET /` 返回离线 HTML，API 鉴权页面和自动刷新脚本纳入服务端
+- Docker 最终镜像：`/healthz`、`/readyz`、`/` 看板均通过；schema v2、队列和热加载状态可见
+- 签名离线包：`159 MiB`，`SHA256SUMS` 和 Ed25519 manifest 均校验通过
+
 ## 2026-11-28 Sprint 2 自动化执行记录
 
 - 测试收集：`52 tests`

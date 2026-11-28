@@ -31,6 +31,9 @@ def test_api_requires_token(config_dir: Path, tmp_path: Path) -> None:
     try:
         server.start()
         host, port = server.address
+        with urllib.request.urlopen(f"http://{host}:{port}/", timeout=2) as response:
+            dashboard = response.read().decode("utf-8")
+        assert "Shelf Inspection" in dashboard
         url = f"http://{host}:{port}/api/v1/incidents"
         with pytest.raises(urllib.error.HTTPError) as exc:
             urllib.request.urlopen(url, timeout=2)

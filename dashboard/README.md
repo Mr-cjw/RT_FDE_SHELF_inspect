@@ -1,8 +1,20 @@
 # Dashboard
 
-当前版本提供只读 HTTP API，但尚未包含 Node-RED 流或生产级看板。
+当前内置一个离线只读看板，由 API 服务直接提供：
 
-后续接入时必须：
+```text
+http://127.0.0.1:8080/
+```
+
+功能：
+
+- 查看 `/readyz` 状态、摄像头队列、丢帧和资源指标；
+- 查看 recent incidents；
+- 在页面中输入 API token，token 只保存在浏览器 sessionStorage；
+- 每 5 秒刷新；
+- 不加载任何外部 CDN 资源。
+
+Node-RED 仍可作为后续扩展，但不是当前最小交付的依赖。接入 Node-RED 时必须：
 
 - 不直接暴露 Node-RED 管理端口；
 - 通过反向代理增加认证和 TLS；

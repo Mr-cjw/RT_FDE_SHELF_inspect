@@ -22,6 +22,10 @@ def test_outbox_delivers_to_local_broker(tmp_path: Path) -> None:
     mqtt = pytest.importorskip("paho.mqtt.client")
     port = int(os.environ.get("SHELF_MQTT_TEST_PORT", "1883"))
     topic = f"tests/shelf/{uuid.uuid4().hex}"
+    tls_enabled = os.environ.get("SHELF_MQTT_TEST_TLS") == "1"
+    ca_certs = os.environ.get("SHELF_MQTT_TEST_CA", "")
+    certfile = os.environ.get("SHELF_MQTT_TEST_CERT", "")
+    keyfile = os.environ.get("SHELF_MQTT_TEST_KEY", "")
     received: list[tuple[str, bytes]] = []
     connected = threading.Event()
     message_received = threading.Event()
@@ -30,6 +34,12 @@ def test_outbox_delivers_to_local_broker(tmp_path: Path) -> None:
         callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
         client_id=f"subscriber-{uuid.uuid4().hex}",
     )
+    if tls_enabled:
+        subscriber.tls_set(
+            ca_certs=ca_certs or None,
+            certfile=certfile or None,
+            keyfile=keyfile or None,
+        )
 
     def on_connect(_client, _userdata, _flags, _reason_code, _properties=None) -> None:
         subscriber.subscribe(topic, qos=1)
@@ -58,6 +68,11 @@ def test_outbox_delivers_to_local_broker(tmp_path: Path) -> None:
         publish_timeout_ms=3000,
         outbox_ttl_ms=60000,
         outbox_retention_ms=604800000,
+        tls_enabled=tls_enabled,
+        ca_certs=ca_certs,
+        certfile=certfile,
+        keyfile=keyfile,
+        tls_insecure=False,
     )
     sender = PahoMqttSender(config)
     store = SqliteStore(tmp_path / "shelf.sqlite3")

@@ -9,7 +9,8 @@
   },
   "runtime": {
     "heartbeat_timeout_ms": 15000,
-    "outbox_interval_ms": 2000
+    "outbox_interval_ms": 2000,
+    "config_reload_interval_ms": 5000
   },
   "screenshot": {
     "enabled": true,

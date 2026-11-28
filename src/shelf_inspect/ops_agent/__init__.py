@@ -1,3 +1,13 @@
-from .release import ReleaseManager, ReleaseVerificationError, verify_manifest
+from .release import (
+    ReleaseManager,
+    ReleaseVerificationError,
+    build_signed_manifest,
+    verify_manifest,
+)
 
-__all__ = ["ReleaseManager", "ReleaseVerificationError", "verify_manifest"]
+__all__ = [
+    "ReleaseManager",
+    "ReleaseVerificationError",
+    "build_signed_manifest",
+    "verify_manifest",
+]

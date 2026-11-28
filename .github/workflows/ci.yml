@@ -54,6 +54,8 @@ jobs:
           done
           docker exec shelf-ci python -c \
             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"
+          docker exec shelf-ci python -c \
+            "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8080/', timeout=2); assert b'Shelf Inspection' in r.read()"
       - name: Cleanup
         if: always()
         run: docker rm -f shelf-ci || true
@@ -79,6 +81,8 @@ jobs:
           SHELF_MQTT_TEST_HOST: 127.0.0.1
           SHELF_MQTT_TEST_PORT: "1883"
         run: pytest -q tests/integration/test_mqtt_broker.py
+      - name: MQTT TLS/mTLS smoke test
+        run: ./scripts/mqtt_tls_smoke.sh
       - name: Cleanup
         if: always()
         run: docker rm -f shelf-mqtt-ci || true

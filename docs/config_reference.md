@@ -13,6 +13,7 @@
 | `api.token_env` | Bearer token 的环境变量名 |
 | `runtime.heartbeat_timeout_ms` | 首帧/最近帧心跳超时 |
 | `runtime.outbox_interval_ms` | outbox 扫描周期 |
+| `runtime.config_reload_interval_ms` | 配置热加载检查周期，最小 500ms |
 | `screenshot.enabled` | 是否在告警打开时保存截图 |
 | `screenshot.jpeg_quality` | JPEG 质量 1–100 |
 | `screenshot.max_age_ms` | 截图最长保留时间 |
@@ -66,8 +67,11 @@
 - `outbox_ttl_ms`：超过 TTL 的事件不再逐条补发，而是合并成一条状态摘要；
 - `summary_topic`：离线摘要发布主题；
 - `outbox_retention_ms`：已发送和已过期 outbox 记录的保留周期；
-- 事件先进入 SQLite outbox，连接成功后才标记已发送；
-- 当前实现尚未配置 TLS/mTLS，不能作为公网 MQTT 客户端直接部署。
+- `tls_enabled`：启用 TLS；
+- `ca_certs`：CA 证书路径；
+- `certfile` / `keyfile`：客户端证书和私钥，成对配置即启用 mTLS；
+- `tls_insecure`：是否跳过主机名校验，生产环境必须保持 `false`；
+- 事件先进入 SQLite outbox，连接成功后才标记已发送。
 
 ## ops_config.json
 

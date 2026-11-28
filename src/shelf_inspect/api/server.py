@@ -5,10 +5,21 @@ import threading
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from shelf_inspect.storage.sqlite_store import SqliteStore
+
+
+def _load_dashboard() -> str:
+    try:
+        return files("shelf_inspect.api").joinpath("dashboard.html").read_text(encoding="utf-8")
+    except (FileNotFoundError, OSError):
+        return "<!doctype html><h1>Shelf Inspection</h1><p>Dashboard asset is missing.</p>"
+
+
+DASHBOARD_HTML = _load_dashboard()
 
 
 class ApiServer:
@@ -52,11 +63,32 @@ class ApiServer:
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(encoded)))
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(encoded)
+
+            def _send_html(self, status: HTTPStatus, body: str) -> None:
+                encoded = body.encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'self'; script-src 'unsafe-inline'; "
+                    "style-src 'unsafe-inline'; connect-src 'self'; "
+                    "frame-ancestors 'none'",
+                )
                 self.end_headers()
                 self.wfile.write(encoded)
 
             def do_GET(self) -> None:  # noqa: N802
                 url = urlparse(self.path)
+                if url.path in {"/", "/dashboard"}:
+                    self._send_html(HTTPStatus.OK, DASHBOARD_HTML)
+                    return
                 if url.path == "/healthz":
                     body = {"status": "ok", "store": api.store.health()}
                     self._send_json(HTTPStatus.OK, body)

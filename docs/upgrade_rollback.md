@@ -3,11 +3,24 @@
 ## 当前已实现
 
 - 发布清单 `manifest.json` 的 SHA256 文件校验；
-- 可选的 Ed25519 签名校验；
+- Ed25519 签名和安装器验签；
 - 禁止 `..` 和绝对路径逃逸；
 - 发布目录快照；
 - `current` 符号链接的原子切换；
 - 健康检查失败时恢复上一版本。
+
+签名流程：
+
+```bash
+SHELF_RELEASE_PRIVATE_KEY=/secure/private.pem \
+  ./scripts/package_offline.sh 0.2.0
+
+SHELF_RELEASE_PUBLIC_KEY=/secure/public.pem \
+  ./scripts/install_offline.sh dist/rt-fde-shelf-inspect-0.2.0-offline.tar.gz onnx_pc
+```
+
+安装器会在加载镜像后调用镜像内的
+`shelf-inspect release verify`，验证失败即停止安装。
 
 代码入口：
 

@@ -46,6 +46,17 @@ class InspectionPipeline:
                     bundle.alarm.for_roi(camera.id, roi.id),
                 )
 
+    def reconfigure(self, bundle: ConfigBundle) -> None:
+        self.bundle = bundle
+        self.evaluator.confidence_threshold = bundle.backend.postprocess.confidence_threshold
+        for camera in bundle.cameras:
+            for roi in camera.rois:
+                machine = self.machines.get((camera.id, roi.id))
+                if machine is not None:
+                    machine.policy = bundle.alarm.for_roi(camera.id, roi.id)
+        if self.screenshot_manager is not None:
+            self.screenshot_manager.jpeg_quality = bundle.app.screenshot.jpeg_quality
+
     def process_observations(
         self,
         observations: Iterable[RoiObservation],

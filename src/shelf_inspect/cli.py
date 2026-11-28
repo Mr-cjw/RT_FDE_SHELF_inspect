@@ -9,6 +9,11 @@ from pathlib import Path
 from shelf_inspect.config import ConfigError, load_config_bundle
 from shelf_inspect.demo import run_demo
 from shelf_inspect.infer_backend.factory import get_engine
+from shelf_inspect.ops_agent.release import (
+    ReleaseVerificationError,
+    build_signed_manifest,
+    verify_manifest,
+)
 from shelf_inspect.runtime import run_service
 
 
@@ -37,6 +42,18 @@ def build_parser() -> argparse.ArgumentParser:
     serve = subparsers.add_parser("serve", help="run camera, inference and API service")
     _add_common(serve)
     serve.add_argument("--duration-sec", type=float, default=None)
+
+    release = subparsers.add_parser("release", help="sign or verify a release bundle")
+    release_sub = release.add_subparsers(dest="release_command", required=True)
+    sign = release_sub.add_parser("sign", help="build and sign an Ed25519 manifest")
+    sign.add_argument("--bundle-dir", required=True)
+    sign.add_argument("--version", required=True)
+    sign.add_argument("--private-key", required=True)
+    sign.add_argument("--output", default=None)
+    verify = release_sub.add_parser("verify", help="verify a signed release manifest")
+    verify.add_argument("--bundle-dir", required=True)
+    verify.add_argument("--manifest", required=True)
+    verify.add_argument("--public-key", required=True)
     return parser
 
 
@@ -92,7 +109,42 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "serve":
             return run_service(_load(args), duration_sec=args.duration_sec)
-    except (ConfigError, FileNotFoundError, RuntimeError, ValueError) as exc:
+        if args.command == "release":
+            if args.release_command == "sign":
+                path = build_signed_manifest(
+                    bundle_dir=args.bundle_dir,
+                    version=args.version,
+                    private_key_path=args.private_key,
+                    output_path=args.output,
+                )
+                print(json.dumps({"ok": True, "manifest": str(path)}, ensure_ascii=False))
+                return 0
+            if args.release_command == "verify":
+                verified = verify_manifest(
+                    manifest_path=args.manifest,
+                    base_dir=args.bundle_dir,
+                    require_signature=True,
+                    public_key_path=args.public_key,
+                )
+                print(
+                    json.dumps(
+                        {
+                            "ok": True,
+                            "version": verified.version,
+                            "signed": verified.signed,
+                            "files": len(verified.manifest.get("files", {})),
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+                return 0
+    except (
+        ConfigError,
+        FileNotFoundError,
+        RuntimeError,
+        ValueError,
+        ReleaseVerificationError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     return 1

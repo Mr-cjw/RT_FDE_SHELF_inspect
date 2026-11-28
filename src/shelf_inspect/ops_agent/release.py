@@ -77,6 +77,62 @@ def _verify_signature(manifest: dict[str, Any], public_key_path: str | Path) -> 
         raise ReleaseVerificationError("release signature verification failed") from exc
 
 
+def build_signed_manifest(
+    bundle_dir: str | Path,
+    version: str,
+    private_key_path: str | Path,
+    output_path: str | Path | None = None,
+    extra: dict[str, Any] | None = None,
+) -> Path:
+    root = Path(bundle_dir).resolve()
+    if not root.is_dir():
+        raise ReleaseVerificationError(f"bundle directory not found: {root}")
+    if not version:
+        raise ReleaseVerificationError("version is required")
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ImportError as exc:
+        raise ReleaseVerificationError(
+            "manifest signing requires the optional 'crypto' dependency"
+        ) from exc
+    key_path = Path(private_key_path)
+    if not key_path.is_file():
+        raise ReleaseVerificationError(f"private key not found: {key_path}")
+    output = Path(output_path).resolve() if output_path else root / "manifest.json"
+    ignored_names = {"manifest.json", "SHA256SUMS"}
+    files: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if path.name in ignored_names or path.suffix == ".sig":
+            continue
+        if path.resolve() == output:
+            continue
+        files[path.relative_to(root).as_posix()] = sha256_file(path)
+    if not files:
+        raise ReleaseVerificationError("bundle contains no files to sign")
+    unsigned: dict[str, Any] = {
+        "schema_version": "1.0",
+        "version": version,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "files": files,
+    }
+    if extra:
+        unsigned.update(extra)
+    private_key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise ReleaseVerificationError("private key is not Ed25519")
+    signature = private_key.sign(_canonical_manifest(unsigned))
+    manifest = {**unsigned, "signature": base64.b64encode(signature).decode("ascii")}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return output
+
+
 def verify_manifest(
     manifest_path: str | Path,
     base_dir: str | Path,
